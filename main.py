@@ -1,26 +1,49 @@
 import os
 import json
-from datetime import date, datetime
-from typing import Optional, List
+from datetime import date
+from typing import Optional
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
 from google import genai
 from google.genai import types
 
-DATABASE_URL = os.getenv("DATABASE_URL")
+# ==============================================================================
+# 1. CONFIGURAÇÃO DO BANCO DE DADOS (SUPABASE TRANSACTION POOLER + SSL)
+# ==============================================================================
+RAW_DATABASE_URL = os.getenv("DATABASE_URL")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-ai_client = genai.Client(api_key=GEMINI_API_KEY)
+if not RAW_DATABASE_URL:
+    raise RuntimeError("A variável de ambiente DATABASE_URL não está configurada.")
+
+# Garante o prefixo postgresql:// exigido pelo SQLAlchemy 2.0+
+DATABASE_URL = RAW_DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+# Adiciona sslmode=require automaticamente caso não esteja presente na URL
+if "sslmode=" not in DATABASE_URL:
+    separator = "&" if "?" in DATABASE_URL else "?"
+    DATABASE_URL = f"{DATABASE_URL}{separator}sslmode=require"
+
+# NullPool evita conflito de conexões ociosas com o PgBouncer/Transaction Pooler (porta 6543)
+engine = create_engine(
+    DATABASE_URL,
+    poolclass=NullPool,
+    connect_args={"sslmode": "require"},
+)
+
+ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 app = FastAPI(title="Gestão Financeira Pessoal")
 templates = Jinja2Templates(directory="templates")
 
 
-# --- MODELOS PYDANTIC ---
+# ==============================================================================
+# 2. SCHEMAS PYDANTIC
+# ==============================================================================
 class DespesaInput(BaseModel):
     data_compra: date
     ano_vencimento: int
@@ -46,20 +69,29 @@ class RegraContaInput(BaseModel):
     fonte_pagamento_padrao: str  # 'pagamento' ou 'vale'
 
 
-# --- HELPER: INTERPRETAÇÃO POR IA (TEXTO OU ÁUDIO) ---
-def extrair_despesa_com_ia(texto: Optional[str] = None, audio_bytes: Optional[bytes] = None, mime_type: str = "audio/webm"):
+# ==============================================================================
+# 3. INTERPRETAÇÃO INTELIGENTE POR TEXTO OU ÁUDIO (GEMINI)
+# ==============================================================================
+def extrair_despesa_com_ia(
+    texto: Optional[str] = None,
+    audio_bytes: Optional[bytes] = None,
+    mime_type: str = "audio/webm",
+) -> dict:
+    if not ai_client:
+        raise HTTPException(500, "A variável GEMINI_API_KEY não está configurada no Render.")
+
     hoje = date.today().isoformat()
     prompt = f"""
-    Você é um assistente financeiro. Hoje é {hoje}.
+    Você é um assistente financeiro pessoal. Hoje é {hoje}.
     Extraia os dados do gasto informado pelo usuário e retorne APENAS um JSON válido com as chaves:
     - "descricao": string curta e capitalizada (ex: "Assaí", "Padaria Pão de Açúcar", "Posto Shell")
-    - "valor": float (valor TOTAL da compra; se for parcelado, o valor total ou da parcela conforme dito)
+    - "valor": float (valor total da compra ou da parcela conforme dito)
     - "valor_eh_parcela": boolean (true se o usuário disse "3 parcelas de 100", false se disse "300 em 3x")
     - "total_parcelas": int (padrão 1)
     - "conta": string exata entre ["Itau", "Bradesco", "Atacadão", "Magazini", "Conta"] (se não falar, assuma "Itau")
     - "categoria": string exata entre ["Despesas Alimentação", "Veículo", "Manutenção Veículo", "Combustível", "Conta de Casa", "Manutenção Casa", "Produtos Casa", "Lanche", "Beer", "Churrasco", "Lazer", "Vestimento", "Pessoal", "Farmácia", "Pet", "Educação", "Clube", "Acerto", "Viagens", "Diversos"]
     - "data_compra": string YYYY-MM-DD (padrão "{hoje}")
-    - "mes_vencimento": int (1 a 12; se cartão de crédito após dia 15, geralmente mês seguinte)
+    - "mes_vencimento": int (1 a 12; se cartão de crédito após o dia 15, geralmente mês seguinte)
     - "ano_vencimento": int (ex: 2026)
     """
 
@@ -77,26 +109,39 @@ def extrair_despesa_com_ia(texto: Optional[str] = None, audio_bytes: Optional[by
     return json.loads(response.text)
 
 
-# --- ROTAS DE PÁGINA ---
+# ==============================================================================
+# 4. ROTAS DA APLICAÇÃO
+# ==============================================================================
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
 
 
-# --- ROTAS DE METADADOS ---
+@app.get("/health")
+def health_check():
+    """Rota rápida para o Render verificar se a aplicação e o banco estão online."""
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    return {"status": "healthy"}
+
+
 @app.get("/api/config")
 def get_config():
     with engine.connect() as conn:
-        contas = conn.execute(text("SELECT id, nome, tipo, fonte_pagamento_padrao, cor_hex FROM contas WHERE ativo = TRUE ORDER BY id")).mappings().all()
-        categorias = conn.execute(text("SELECT id, nome, grupo, teto_mensal FROM categorias WHERE ativo = TRUE ORDER BY nome")).mappings().all()
+        contas = conn.execute(
+            text("SELECT id, nome, tipo, fonte_pagamento_padrao, cor_hex FROM contas WHERE ativo = TRUE ORDER BY id")
+        ).mappings().all()
+        categorias = conn.execute(
+            text("SELECT id, nome, grupo, teto_mensal FROM categorias WHERE ativo = TRUE ORDER BY nome")
+        ).mappings().all()
     return {"contas": list(contas), "categorias": list(categorias)}
 
 
 @app.post("/api/contas/regra")
 def atualizar_regra_conta(payload: RegraContaInput):
-    """Permite alternar no Dashboard se o Cartão X será pago com 'pagamento' ou 'vale'."""
+    """Alterna no Dashboard se o Cartão X será pago com 'pagamento' (Salário) ou 'vale'."""
     if payload.fonte_pagamento_padrao not in ("pagamento", "vale"):
-        raise HTTPException(400, "Fonte inválida")
+        raise HTTPException(400, "Fonte inválida. Use 'pagamento' ou 'vale'.")
     with engine.begin() as conn:
         conn.execute(
             text("UPDATE contas SET fonte_pagamento_padrao = :fonte WHERE id = :id"),
@@ -117,12 +162,16 @@ def salvar_receita(payload: ReceitaInput):
                     valor_vale = EXCLUDED.valor_vale,
                     atualizado_em = NOW()
             """),
-            {"ano": payload.ano, "mes": payload.mes, "pag": payload.valor_pagamento, "vale": payload.valor_vale},
+            {
+                "ano": payload.ano,
+                "mes": payload.mes,
+                "pag": payload.valor_pagamento,
+                "vale": payload.valor_vale,
+            },
         )
     return {"status": "ok"}
 
 
-# --- ROTA DE INTERPRETAÇÃO IA (TEXTO OU ÁUDIO) ---
 @app.post("/api/interpretar")
 async def interpretar_gasto(
     texto: Optional[str] = Form(None),
@@ -136,10 +185,13 @@ async def interpretar_gasto(
 
     dados = extrair_despesa_com_ia(texto=texto, audio_bytes=audio_bytes, mime_type=mime)
 
-    # Resolve IDs no banco
     with engine.connect() as conn:
-        conta = conn.execute(text("SELECT id FROM contas WHERE nome ILIKE :n LIMIT 1"), {"n": dados["conta"]}).scalar()
-        cat = conn.execute(text("SELECT id FROM categorias WHERE nome ILIKE :n LIMIT 1"), {"n": dados["categoria"]}).scalar()
+        conta = conn.execute(
+            text("SELECT id FROM contas WHERE nome ILIKE :n LIMIT 1"), {"n": dados.get("conta", "Itau")}
+        ).scalar()
+        cat = conn.execute(
+            text("SELECT id FROM categorias WHERE nome ILIKE :n LIMIT 1"), {"n": dados.get("categoria", "Diversos")}
+        ).scalar()
 
     dados["conta_id"] = conta or 1
     dados["categoria_id"] = cat or 1
@@ -147,7 +199,6 @@ async def interpretar_gasto(
     return dados
 
 
-# --- ROTA DE GRAVAÇÃO DE DESPESA (COM SUPORTE A PARCELAMENTO) ---
 @app.post("/api/despesas")
 def criar_despesa(item: DespesaInput):
     valor_parcela = round(item.valor / item.total_parcelas, 2)
@@ -191,11 +242,17 @@ def criar_despesa(item: DespesaInput):
     return {"status": "ok", "parcelas_criadas": item.total_parcelas}
 
 
-# --- ROTA PRINCIPAL DO DASHBOARD ---
+@app.delete("/api/despesas/{despesa_id}")
+def excluir_despesa(despesa_id: str):
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM despesas WHERE id::text = :id"), {"id": despesa_id})
+    return {"status": "ok"}
+
+
 @app.get("/api/dashboard")
 def get_dashboard(ano: int = 2026, mes: int = 11):
     with engine.connect() as conn:
-        # 1. Receitas do mês selecionado
+        # 1. Receitas (Salário/Pagamento e Vale)
         rec = conn.execute(
             text("SELECT valor_pagamento, valor_vale FROM receitas_mensais WHERE ano = :ano AND mes = :mes"),
             {"ano": ano, "mes": mes},
@@ -203,7 +260,7 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
         salario_pag = float(rec["valor_pagamento"]) if rec else 0.0
         salario_vale = float(rec["valor_vale"]) if rec else 0.0
 
-        # 2. Gastos por Conta/Cartão no mês e sua fonte pagadora (Pagamento vs Vale)
+        # 2. Gastos por Conta/Cartão e Fonte Pagadora
         por_conta = conn.execute(
             text("""
                 SELECT
@@ -223,7 +280,7 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             {"ano": ano, "mes": mes},
         ).mappings().all()
 
-        # 3. Gastos por Categoria vs Teto Mensal (Melhores Práticas)
+        # 3. Gastos por Categoria vs Teto Mensal
         por_categoria = conn.execute(
             text("""
                 SELECT
@@ -242,7 +299,7 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             {"ano": ano, "mes": mes},
         ).mappings().all()
 
-        # 4. Evolução Diária no Mês (por data_compra)
+        # 4. Evolução Diária (Data da Compra)
         por_dia = conn.execute(
             text("""
                 SELECT data_compra::text AS dia, SUM(valor) AS total
@@ -254,7 +311,7 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             {"ano": ano, "mes": mes},
         ).mappings().all()
 
-        # 5. Evolução Mensal no Ano (1 a 12)
+        # 5. Evolução Mensal no Ano
         por_mes = conn.execute(
             text("""
                 SELECT mes_vencimento AS mes, SUM(valor) AS total
@@ -266,7 +323,7 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             {"ano": ano},
         ).mappings().all()
 
-        # 6. Últimos lançamentos do mês
+        # 6. Extrato do Mês
         lancamentos = conn.execute(
             text("""
                 SELECT
@@ -279,7 +336,7 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
                 JOIN categorias cat ON cat.id = d.categoria_id
                 WHERE d.ano_vencimento = :ano AND d.mes_vencimento = :mes
                 ORDER BY d.data_compra DESC, d.criado_em DESC
-                LIMIT 100
+                LIMIT 150
             """),
             {"ano": ano, "mes": mes},
         ).mappings().all()
