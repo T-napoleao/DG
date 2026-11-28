@@ -15,7 +15,7 @@
       <h1 class="text-xl font-bold tracking-tight">Controle Financeiro & Conciliação</h1>
       <p class="text-xs text-slate-400">Salário vs. Vale • Cartões & Despesas Diárias</p>
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <select id="filtroMes" onchange="carregarDashboard()" class="bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm">
         <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
         <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
@@ -27,24 +27,41 @@
         <option value="2026" selected>2026</option>
         <option value="2027">2027</option>
       </select>
-      <button onclick="carregarDashboard()" class="bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded text-sm font-medium">Atualizar</button>
+
+      <!-- IMPORTAR PLANILHA EXCEL / CSV -->
+      <input id="inputArquivoExcel" type="file" accept=".xlsx,.xls,.csv" onchange="importarPlanilha(event)" class="hidden" />
+      <button type="button" onclick="document.getElementById('inputArquivoExcel').click()"
+        class="bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded text-sm font-medium">
+        Importar Excel
+      </button>
+
+      <button type="button" onclick="carregarDashboard()"
+        class="bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded text-sm font-medium">
+        Atualizar
+      </button>
     </div>
   </header>
 
   <main class="max-w-7xl mx-auto p-4 md:p-6 space-y-6">
 
+    <!-- FEEDBACK DE STATUS -->
+    <div id="statusBanner" class="hidden rounded-lg px-4 py-2.5 text-sm font-medium border"></div>
+
     <!-- 1. LANÇAMENTO RÁPIDO POR TEXTO OU ÁUDIO (IA) -->
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
-      <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Novo Lançamento (Texto Livre, Voz ou Manual)</h2>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Novo Lançamento (Texto Livre, Voz ou Manual)</h2>
+        <span class="text-xs text-slate-400">Importação aceita .xlsx, .xls ou .csv (Data, Vencimento, Ano, Conta, Categoria, Descrição, Valor)</span>
+      </div>
 
       <div class="flex flex-col md:flex-row gap-3 mb-4">
         <input id="inputTextoIA" type="text"
           placeholder='Ex: "Gastei 145,90 no Assaí no Atacadão hoje" ou "Jantar 90 reais no Itaú"'
           class="flex-1 border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
-        <button onclick="interpretarTexto()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold">
+        <button type="button" onclick="interpretarTexto()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold">
           Interpretar Texto
         </button>
-        <button id="btnAudio" onclick="alternarGravacao()" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2">
+        <button id="btnAudio" type="button" onclick="alternarGravacao()" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2">
           <span id="audioLabel">Gravar Áudio</span>
         </button>
       </div>
@@ -105,7 +122,7 @@
             <input id="inVale" type="number" step="0.01" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
           </div>
         </div>
-        <button onclick="salvarReceitas()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-semibold">
+        <button type="button" onclick="salvarReceitas()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-semibold">
           Salvar Receitas do Mês
         </button>
 
@@ -192,6 +209,7 @@
               <th class="py-2 px-3">Descrição</th>
               <th class="py-2 px-3">Fonte</th>
               <th class="py-2 px-3 text-right">Valor</th>
+              <th class="py-2 px-3 text-center">Ação</th>
             </tr>
           </thead>
           <tbody id="tabelaLancamentos" class="divide-y"></tbody>
@@ -205,11 +223,30 @@
     let chartMensal = null, chartDiario = null;
     let mediaRecorder = null, audioChunks = [], gravando = false;
 
+    function mostrarStatus(msg, tipo = 'info') {
+      const el = document.getElementById('statusBanner');
+      el.classList.remove('hidden', 'bg-emerald-50', 'text-emerald-800', 'border-emerald-200', 'bg-rose-50', 'text-rose-800', 'border-rose-200', 'bg-blue-50', 'text-blue-800', 'border-blue-200');
+      if (tipo === 'ok') {
+        el.classList.add('bg-emerald-50', 'text-emerald-800', 'border-emerald-200');
+      } else if (tipo === 'erro') {
+        el.classList.add('bg-rose-50', 'text-rose-800', 'border-rose-200');
+      } else {
+        el.classList.add('bg-blue-50', 'text-blue-800', 'border-blue-200');
+      }
+      el.textContent = msg;
+    }
+
     async function init() {
-      const hoje = new Date().toISOString().split('T')[0];
+      const agora = new Date();
+      const mesAtual = String(agora.getMonth() + 1);
+      const anoAtual = String(agora.getFullYear());
+      document.getElementById('filtroMes').value = mesAtual;
+      document.getElementById('filtroAno').value = anoAtual;
+
+      const hoje = agora.toISOString().split('T')[0];
       document.getElementById('fData').value = hoje;
-      document.getElementById('fMes').value = document.getElementById('filtroMes').value;
-      document.getElementById('fAno').value = document.getElementById('filtroAno').value;
+      document.getElementById('fMes').value = mesAtual;
+      document.getElementById('fAno').value = anoAtual;
 
       const cfg = await (await fetch('/api/config')).json();
       document.getElementById('fConta').innerHTML = cfg.contas.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
@@ -218,13 +255,42 @@
       await carregarDashboard();
     }
 
+    async function importarPlanilha(event) {
+      const arquivo = event.target.files[0];
+      if (!arquivo) return;
+      mostrarStatus(`Importando "${arquivo.name}"...`, 'info');
+      try {
+        const fd = new FormData();
+        fd.append('file', arquivo);
+        const resp = await fetch('/api/importar', { method: 'POST', body: fd });
+        const data = await resp.json();
+        if (!resp.ok) {
+          mostrarStatus(data.detail || 'Falha ao importar planilha.', 'erro');
+          return;
+        }
+        mostrarStatus(`Planilha importada com sucesso: ${data.importados} lançamento(s) adicionado(s).`, 'ok');
+        await carregarDashboard();
+      } catch (err) {
+        mostrarStatus(`Erro ao enviar planilha: ${err.message}`, 'erro');
+      } finally {
+        event.target.value = '';
+      }
+    }
+
     async function interpretarTexto() {
       const texto = document.getElementById('inputTextoIA').value.trim();
       if (!texto) return;
+      mostrarStatus('Interpretando gasto com IA...', 'info');
       const fd = new FormData();
       fd.append('texto', texto);
-      const res = await (await fetch('/api/interpretar', { method: 'POST', body: fd })).json();
+      const resp = await fetch('/api/interpretar', { method: 'POST', body: fd });
+      const res = await resp.json();
+      if (!resp.ok) {
+        mostrarStatus(res.detail || 'Erro ao interpretar texto.', 'erro');
+        return;
+      }
       preencherFormularioIA(res);
+      mostrarStatus('Campos preenchidos pela IA. Revise e clique em Lançar.', 'ok');
     }
 
     async function alternarGravacao() {
@@ -240,8 +306,14 @@
           const fd = new FormData();
           fd.append('audio', blob, 'gasto.webm');
           lbl.innerText = 'Processando...';
-          const res = await (await fetch('/api/interpretar', { method: 'POST', body: fd })).json();
-          preencherFormularioIA(res);
+          const resp = await fetch('/api/interpretar', { method: 'POST', body: fd });
+          const res = await resp.json();
+          if (resp.ok) {
+            preencherFormularioIA(res);
+            mostrarStatus('Áudio interpretado. Revise e clique em Lançar.', 'ok');
+          } else {
+            mostrarStatus(res.detail || 'Erro ao processar áudio.', 'erro');
+          }
           lbl.innerText = 'Gravar Áudio';
         };
         mediaRecorder.start();
@@ -278,19 +350,33 @@
         valor: Number(document.getElementById('fValor').value),
         total_parcelas: Number(document.getElementById('fParcelas').value)
       };
-      await fetch('/api/despesas', {
+      const resp = await fetch('/api/despesas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      document.getElementById('fDescricao').value = '';
-      document.getElementById('fValor').value = '';
-      document.getElementById('inputTextoIA').value = '';
-      await carregarDashboard();
+      if (resp.ok) {
+        document.getElementById('fDescricao').value = '';
+        document.getElementById('fValor').value = '';
+        document.getElementById('inputTextoIA').value = '';
+        mostrarStatus('Lançamento salvo com sucesso.', 'ok');
+        await carregarDashboard();
+      } else {
+        const err = await resp.json();
+        mostrarStatus(err.detail || 'Erro ao salvar lançamento.', 'erro');
+      }
+    }
+
+    async function excluirLancamento(id) {
+      const resp = await fetch(`/api/despesas/${id}`, { method: 'DELETE' });
+      if (resp.ok) {
+        mostrarStatus('Lançamento excluído.', 'ok');
+        await carregarDashboard();
+      }
     }
 
     async function salvarReceitas() {
-      await fetch('/api/receitas', {
+      const resp = await fetch('/api/receitas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -300,7 +386,10 @@
           valor_vale: Number(document.getElementById('inVale').value || 0)
         })
       });
-      await carregarDashboard();
+      if (resp.ok) {
+        mostrarStatus('Receitas do mês salvas.', 'ok');
+        await carregarDashboard();
+      }
     }
 
     async function alterarRegraConta(contaId, fonte) {
@@ -315,7 +404,12 @@
     async function carregarDashboard() {
       const ano = document.getElementById('filtroAno').value;
       const mes = document.getElementById('filtroMes').value;
-      const data = await (await fetch(`/api/dashboard?ano=${ano}&mes=${mes}`)).json();
+      const resp = await fetch(`/api/dashboard?ano=${ano}&mes=${mes}`);
+      const data = await resp.json();
+      if (!resp.ok) {
+        mostrarStatus(data.detail || 'Erro ao carregar dashboard.', 'erro');
+        return;
+      }
 
       // Conciliação
       const c = data.conciliacao;
@@ -377,6 +471,11 @@
           <td class="py-2 px-3">${l.descricao}</td>
           <td class="py-2 px-3 uppercase text-xs font-semibold">${l.fonte_efetiva}</td>
           <td class="py-2 px-3 text-right font-semibold">${fmtBRL(l.valor)}</td>
+          <td class="py-2 px-3 text-center">
+            <button type="button" onclick="excluirLancamento('${l.id}')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs px-2 py-1 rounded">
+              Excluir
+            </button>
+          </td>
         </tr>
       `).join('');
 
