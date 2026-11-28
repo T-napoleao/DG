@@ -3,14 +3,16 @@ import json
 import logging
 from decimal import Decimal
 from datetime import date
+from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 
 import psycopg
 from psycopg.rows import dict_row
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
@@ -48,8 +50,18 @@ PG_CONNINFO = build_psycopg_conninfo(RAW_DATABASE_URL)
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
+BASE_DIR = Path(__file__).resolve().parent
+TEMPLATES_DIR = BASE_DIR / "templates"
+
 app = FastAPI(title="Gestão Financeira Pessoal")
-templates = Jinja2Templates(directory="templates")
+
+# Jinja2 configurado com cache_size=0 para evitar bug de chave de cache no Python 3.14
+jinja_env = Environment(
+    loader=FileSystemLoader(str(TEMPLATES_DIR)),
+    autoescape=select_autoescape(["html", "xml"]),
+    cache_size=0,
+)
+templates = Jinja2Templates(env=jinja_env)
 
 
 def normalize_row(row: dict) -> dict:
@@ -257,7 +269,15 @@ def extrair_despesa_com_ia(
 # ==============================================================================
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+    html_path = TEMPLATES_DIR / "index.html"
+    if not html_path.exists():
+        raise HTTPException(500, f"Arquivo index.html não encontrado em {TEMPLATES_DIR}")
+    return HTMLResponse(content=html_path.read_text(encoding="utf-8"), status_code=200)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return Response(status_code=204)
 
 
 @app.get("/health")
