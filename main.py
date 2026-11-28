@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+from decimal import Decimal
 from datetime import date
 from typing import Optional
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
@@ -44,6 +45,23 @@ ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 app = FastAPI(title="Gestão Financeira Pessoal")
 templates = Jinja2Templates(directory="templates")
+
+
+def fetch_dicts(conn, sql: str, params: Optional[dict] = None) -> list[dict]:
+    """Executa SQL e converte linhas para dicionários seguros sem usar .mappings()."""
+    res = conn.execute(text(sql), params or {})
+    keys = list(res.keys())
+    rows = res.fetchall()
+    output = []
+    for row in rows:
+        item = {}
+        for k, v in zip(keys, row):
+            if isinstance(v, Decimal):
+                item[k] = float(v)
+            else:
+                item[k] = v
+        output.append(item)
+    return output
 
 
 def garantir_estrutura_banco():
@@ -236,13 +254,15 @@ def health_check():
 @app.get("/api/config")
 def get_config():
     with engine.connect() as conn:
-        contas = conn.execute(
-            text("SELECT id, nome, tipo, fonte_pagamento_padrao, cor_hex FROM contas WHERE ativo = TRUE ORDER BY id")
-        ).mappings().all()
-        categorias = conn.execute(
-            text("SELECT id, nome, grupo, teto_mensal FROM categorias WHERE ativo = TRUE ORDER BY nome")
-        ).mappings().all()
-    return {"contas": list(contas), "categorias": list(categorias)}
+        contas = fetch_dicts(
+            conn,
+            "SELECT id, nome, tipo, fonte_pagamento_padrao, cor_hex FROM contas WHERE ativo = TRUE ORDER BY id",
+        )
+        categorias = fetch_dicts(
+            conn,
+            "SELECT id, nome, grupo, teto_mensal FROM categorias WHERE ativo = TRUE ORDER BY nome",
+        )
+    return {"contas": contas, "categorias": categorias}
 
 
 @app.post("/api/contas/regra")
@@ -359,97 +379,106 @@ def excluir_despesa(despesa_id: str):
 @app.get("/api/dashboard")
 def get_dashboard(ano: int = 2026, mes: int = 11):
     with engine.connect() as conn:
-        rec = conn.execute(
-            text("SELECT valor_pagamento, valor_vale FROM receitas_mensais WHERE ano = :ano AND mes = :mes"),
+        receitas = fetch_dicts(
+            conn,
+            "SELECT valor_pagamento, valor_vale FROM receitas_mensais WHERE ano = :ano AND mes = :mes",
             {"ano": ano, "mes": mes},
-        ).mappings().first()
-        salario_pag = float(rec["valor_pagamento"]) if rec else 0.0
-        salario_vale = float(rec["valor_vale"]) if rec else 0.0
+        )
+        salario_pag = float(receitas[0]["valor_pagamento"]) if receitas else 0.0
+        salario_vale = float(receitas[0]["valor_vale"]) if receitas else 0.0
 
-        # Gastos por Conta/Cartão e Fonte Pagadora (agrupamento seguro via CTE)
-        por_conta = conn.execute(
-            text("""
-                WITH gastos_conta AS (
-                    SELECT
-                        d.conta_id,
-                        COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao) AS fonte_efetiva,
-                        SUM(d.valor) AS total
-                    FROM despesas d
-                    JOIN contas c ON c.id = d.conta_id
-                    WHERE d.ano_vencimento = :ano AND d.mes_vencimento = :mes
-                    GROUP BY d.conta_id, COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao)
-                )
+        por_conta = fetch_dicts(
+            conn,
+            """
+            WITH gastos_conta AS (
                 SELECT
-                    c.id AS conta_id,
-                    c.nome AS conta,
-                    c.tipo,
-                    c.fonte_pagamento_padrao,
-                    c.cor_hex,
-                    COALESCE(gc.fonte_efetiva, c.fonte_pagamento_padrao) AS fonte_efetiva,
-                    COALESCE(gc.total, 0) AS total
-                FROM contas c
-                LEFT JOIN gastos_conta gc ON gc.conta_id = c.id
-                ORDER BY total DESC
-            """),
-            {"ano": ano, "mes": mes},
-        ).mappings().all()
-
-        por_categoria = conn.execute(
-            text("""
-                SELECT
-                    cat.nome AS categoria,
-                    cat.grupo,
-                    cat.teto_mensal,
-                    COALESCE(SUM(d.valor), 0) AS total,
-                    COUNT(d.id) AS qtd_lancamentos
-                FROM categorias cat
-                LEFT JOIN despesas d
-                    ON d.categoria_id = cat.id AND d.ano_vencimento = :ano AND d.mes_vencimento = :mes
-                GROUP BY cat.nome, cat.grupo, cat.teto_mensal
-                HAVING COALESCE(SUM(d.valor), 0) > 0
-                ORDER BY total DESC
-            """),
-            {"ano": ano, "mes": mes},
-        ).mappings().all()
-
-        por_dia = conn.execute(
-            text("""
-                SELECT data_compra::text AS dia, SUM(valor) AS total
-                FROM despesas
-                WHERE ano_vencimento = :ano AND mes_vencimento = :mes
-                GROUP BY data_compra
-                ORDER BY data_compra
-            """),
-            {"ano": ano, "mes": mes},
-        ).mappings().all()
-
-        por_mes = conn.execute(
-            text("""
-                SELECT mes_vencimento AS mes, SUM(valor) AS total
-                FROM despesas
-                WHERE ano_vencimento = :ano
-                GROUP BY mes_vencimento
-                ORDER BY mes_vencimento
-            """),
-            {"ano": ano},
-        ).mappings().all()
-
-        lancamentos = conn.execute(
-            text("""
-                SELECT
-                    d.id::text, d.data_compra::text, c.nome AS conta,
-                    cat.nome AS categoria, d.descricao, d.valor,
+                    d.conta_id,
                     COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao) AS fonte_efetiva,
-                    d.origem_lancamento
+                    SUM(d.valor) AS total
                 FROM despesas d
                 JOIN contas c ON c.id = d.conta_id
-                JOIN categorias cat ON cat.id = d.categoria_id
                 WHERE d.ano_vencimento = :ano AND d.mes_vencimento = :mes
-                ORDER BY d.data_compra DESC, d.criado_em DESC
-                LIMIT 150
-            """),
+                GROUP BY d.conta_id, COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao)
+            )
+            SELECT
+                c.id AS conta_id,
+                c.nome AS conta,
+                c.tipo,
+                c.fonte_pagamento_padrao,
+                c.cor_hex,
+                COALESCE(gc.fonte_efetiva, c.fonte_pagamento_padrao) AS fonte_efetiva,
+                COALESCE(gc.total, 0) AS total
+            FROM contas c
+            LEFT JOIN gastos_conta gc ON gc.conta_id = c.id
+            ORDER BY total DESC
+            """,
             {"ano": ano, "mes": mes},
-        ).mappings().all()
+        )
+
+        por_categoria = fetch_dicts(
+            conn,
+            """
+            SELECT
+                cat.nome AS categoria,
+                cat.grupo,
+                cat.teto_mensal,
+                COALESCE(SUM(d.valor), 0) AS total,
+                COUNT(d.id) AS qtd_lancamentos
+            FROM categorias cat
+            LEFT JOIN despesas d
+                ON d.categoria_id = cat.id AND d.ano_vencimento = :ano AND d.mes_vencimento = :mes
+            GROUP BY cat.nome, cat.grupo, cat.teto_mensal
+            HAVING COALESCE(SUM(d.valor), 0) > 0
+            ORDER BY total DESC
+            """,
+            {"ano": ano, "mes": mes},
+        )
+
+        por_dia = fetch_dicts(
+            conn,
+            """
+            SELECT data_compra::text AS dia, SUM(valor) AS total
+            FROM despesas
+            WHERE ano_vencimento = :ano AND mes_vencimento = :mes
+            GROUP BY data_compra
+            ORDER BY data_compra
+            """,
+            {"ano": ano, "mes": mes},
+        )
+
+        por_mes = fetch_dicts(
+            conn,
+            """
+            SELECT mes_vencimento AS mes, SUM(valor) AS total
+            FROM despesas
+            WHERE ano_vencimento = :ano
+            GROUP BY mes_vencimento
+            ORDER BY mes_vencimento
+            """,
+            {"ano": ano},
+        )
+
+        lancamentos = fetch_dicts(
+            conn,
+            """
+            SELECT
+                d.id::text AS id,
+                d.data_compra::text AS data_compra,
+                c.nome AS conta,
+                cat.nome AS categoria,
+                d.descricao AS descricao,
+                d.valor AS valor,
+                COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao) AS fonte_efetiva,
+                d.origem_lancamento AS origem_lancamento
+            FROM despesas d
+            JOIN contas c ON c.id = d.conta_id
+            JOIN categorias cat ON cat.id = d.categoria_id
+            WHERE d.ano_vencimento = :ano AND d.mes_vencimento = :mes
+            ORDER BY d.data_compra DESC, d.criado_em DESC
+            LIMIT 150
+            """,
+            {"ano": ano, "mes": mes},
+        )
 
     gasto_pagamento = sum(float(r["total"]) for r in por_conta if r["fonte_efetiva"] == "pagamento")
     gasto_vale = sum(float(r["total"]) for r in por_conta if r["fonte_efetiva"] == "vale")
@@ -466,9 +495,9 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             "saldo_vale": salario_vale - gasto_vale,
             "saldo_geral": (salario_pag + salario_vale) - (gasto_pagamento + gasto_vale),
         },
-        "por_conta": [dict(r) for r in por_conta],
-        "por_categoria": [dict(r) for r in por_categoria],
-        "por_dia": [dict(r) for r in por_dia],
-        "por_mes": [dict(r) for r in por_mes],
-        "lancamentos": [dict(r) for r in lancamentos],
+        "por_conta": por_conta,
+        "por_categoria": por_categoria,
+        "por_dia": por_dia,
+        "por_mes": por_mes,
+        "lancamentos": lancamentos,
     }
