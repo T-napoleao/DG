@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: controle-despesas-pessoais
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Cole a Connection String (Transaction Pooler) do Supabase
+      - key: GEMINI_API_KEY
+        sync: false # Chave do Google AI Studio para interpretar áudio e texto livre
