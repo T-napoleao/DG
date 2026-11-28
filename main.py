@@ -1,9 +1,10 @@
 import os
 import json
+import logging
 from datetime import date
 from typing import Optional
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
@@ -11,8 +12,11 @@ from sqlalchemy.pool import NullPool
 from google import genai
 from google.genai import types
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("financeiro")
+
 # ==============================================================================
-# 1. CONFIGURAÇÃO DO BANCO DE DADOS (SUPABASE TRANSACTION POOLER + PSYCOPG3 + SSL)
+# 1. CONFIGURAÇÃO DO BANCO DE DADOS (SUPABASE TRANSACTION POOLER + PSYCOPG3)
 # ==============================================================================
 RAW_DATABASE_URL = os.getenv("DATABASE_URL")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -20,19 +24,16 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 if not RAW_DATABASE_URL:
     raise RuntimeError("A variável de ambiente DATABASE_URL não está configurada.")
 
-# Garante o driver psycopg (v3) exigido pelo SQLAlchemy 2.1+
 DATABASE_URL = RAW_DATABASE_URL.strip()
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
 elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
-# Adiciona sslmode=require automaticamente caso não esteja presente na URL
 if "sslmode=" not in DATABASE_URL:
     separator = "&" if "?" in DATABASE_URL else "?"
     DATABASE_URL = f"{DATABASE_URL}{separator}sslmode=require"
 
-# NullPool evita conflito de conexões ociosas com o PgBouncer/Transaction Pooler (porta 6543)
 engine = create_engine(
     DATABASE_URL,
     poolclass=NullPool,
@@ -43,6 +44,110 @@ ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 app = FastAPI(title="Gestão Financeira Pessoal")
 templates = Jinja2Templates(directory="templates")
+
+
+def garantir_estrutura_banco():
+    ddl = """
+    CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+    CREATE TABLE IF NOT EXISTS contas (
+        id SERIAL PRIMARY KEY,
+        nome VARCHAR(50) UNIQUE NOT NULL,
+        tipo VARCHAR(20) NOT NULL CHECK (tipo IN ('cartao_credito', 'conta_corrente')),
+        fonte_pagamento_padrao VARCHAR(20) NOT NULL CHECK (fonte_pagamento_padrao IN ('pagamento', 'vale')),
+        dia_vencimento INT DEFAULT 10,
+        cor_hex VARCHAR(7) DEFAULT '#2563EB',
+        ativo BOOLEAN DEFAULT TRUE,
+        criado_em TIMESTAMPTZ DEFAULT NOW()
+    );
+
+    INSERT INTO contas (nome, tipo, fonte_pagamento_padrao, dia_vencimento, cor_hex) VALUES
+        ('Itau', 'cartao_credito', 'pagamento', 10, '#EC7000'),
+        ('Bradesco', 'cartao_credito', 'pagamento', 10, '#CC092F'),
+        ('Atacadão', 'cartao_credito', 'vale', 15, '#005CA9'),
+        ('Magazini', 'cartao_credito', 'pagamento', 10, '#0086FF'),
+        ('Conta', 'conta_corrente', 'pagamento', 5, '#16A34A')
+    ON CONFLICT (nome) DO NOTHING;
+
+    CREATE TABLE IF NOT EXISTS categorias (
+        id SERIAL PRIMARY KEY,
+        nome VARCHAR(80) UNIQUE NOT NULL,
+        grupo VARCHAR(40) NOT NULL,
+        teto_mensal NUMERIC(12, 2) DEFAULT 0.00,
+        ativo BOOLEAN DEFAULT TRUE
+    );
+
+    INSERT INTO categorias (nome, grupo, teto_mensal) VALUES
+        ('Despesas Alimentação', 'Essencial', 2800.00),
+        ('Veículo', 'Fixos', 1650.00),
+        ('Manutenção Veículo', 'Transporte', 400.00),
+        ('Combustível', 'Transporte', 500.00),
+        ('Conta de Casa', 'Essencial', 500.00),
+        ('Manutenção Casa', 'Essencial', 300.00),
+        ('Produtos Casa', 'Essencial', 250.00),
+        ('Lanche', 'Estilo de Vida', 700.00),
+        ('Beer', 'Estilo de Vida', 250.00),
+        ('Churrasco', 'Estilo de Vida', 250.00),
+        ('Lazer', 'Estilo de Vida', 600.00),
+        ('Vestimento', 'Estilo de Vida', 350.00),
+        ('Pessoal', 'Estilo de Vida', 300.00),
+        ('Farmácia', 'Saúde', 250.00),
+        ('Pet', 'Essencial', 200.00),
+        ('Educação', 'Essencial', 400.00),
+        ('Clube', 'Estilo de Vida', 200.00),
+        ('Acerto', 'Outros', 350.00),
+        ('Viagens', 'Estilo de Vida', 500.00),
+        ('Diversos', 'Outros', 200.00)
+    ON CONFLICT (nome) DO NOTHING;
+
+    CREATE TABLE IF NOT EXISTS receitas_mensais (
+        id SERIAL PRIMARY KEY,
+        ano INT NOT NULL,
+        mes INT NOT NULL CHECK (mes BETWEEN 1 AND 12),
+        valor_pagamento NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        valor_vale NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        observacao TEXT,
+        atualizado_em TIMESTAMPTZ DEFAULT NOW(),
+        UNIQUE (ano, mes)
+    );
+
+    CREATE TABLE IF NOT EXISTS despesas (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        ano_vencimento INT NOT NULL,
+        mes_vencimento INT NOT NULL CHECK (mes_vencimento BETWEEN 1 AND 12),
+        data_compra DATE NOT NULL DEFAULT CURRENT_DATE,
+        conta_id INT NOT NULL REFERENCES contas(id),
+        categoria_id INT NOT NULL REFERENCES categorias(id),
+        descricao VARCHAR(200) NOT NULL,
+        valor NUMERIC(12, 2) NOT NULL CHECK (valor > 0),
+        parcela_atual INT DEFAULT 1,
+        total_parcelas INT DEFAULT 1,
+        fonte_pagamento_override VARCHAR(20) CHECK (fonte_pagamento_override IN ('pagamento', 'vale')),
+        origem_lancamento VARCHAR(20) DEFAULT 'manual' CHECK (origem_lancamento IN ('manual', 'texto_ia', 'audio_ia', 'importacao')),
+        criado_em TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
+    with engine.begin() as conn:
+        for stmt in [s.strip() for s in ddl.split(";") if s.strip()]:
+            conn.execute(text(stmt))
+
+
+@app.on_event("startup")
+def on_startup():
+    try:
+        garantir_estrutura_banco()
+        logger.info("Banco de dados verificado/inicializado com sucesso.")
+    except Exception as exc:
+        logger.exception("Falha ao inicializar estrutura do banco no startup: %s", exc)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception("Erro não tratado em %s: %s", request.url.path, exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Erro interno: {str(exc)}"},
+    )
 
 
 # ==============================================================================
@@ -70,11 +175,11 @@ class ReceitaInput(BaseModel):
 
 class RegraContaInput(BaseModel):
     conta_id: int
-    fonte_pagamento_padrao: str  # 'pagamento' ou 'vale'
+    fonte_pagamento_padrao: str
 
 
 # ==============================================================================
-# 3. INTERPRETAÇÃO INTELIGENTE POR TEXTO OU ÁUDIO (GEMINI)
+# 3. INTERPRETAÇÃO POR TEXTO OU ÁUDIO (GEMINI)
 # ==============================================================================
 def extrair_despesa_com_ia(
     texto: Optional[str] = None,
@@ -123,7 +228,6 @@ def home(request: Request):
 
 @app.get("/health")
 def health_check():
-    """Rota rápida para o Render verificar se a aplicação e o banco estão online."""
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
     return {"status": "healthy"}
@@ -143,7 +247,6 @@ def get_config():
 
 @app.post("/api/contas/regra")
 def atualizar_regra_conta(payload: RegraContaInput):
-    """Alterna no Dashboard se o Cartão X será pago com 'pagamento' (Salário) ou 'vale'."""
     if payload.fonte_pagamento_padrao not in ("pagamento", "vale"):
         raise HTTPException(400, "Fonte inválida. Use 'pagamento' ou 'vale'.")
     with engine.begin() as conn:
@@ -256,7 +359,6 @@ def excluir_despesa(despesa_id: str):
 @app.get("/api/dashboard")
 def get_dashboard(ano: int = 2026, mes: int = 11):
     with engine.connect() as conn:
-        # 1. Receitas (Salário/Pagamento e Vale)
         rec = conn.execute(
             text("SELECT valor_pagamento, valor_vale FROM receitas_mensais WHERE ano = :ano AND mes = :mes"),
             {"ano": ano, "mes": mes},
@@ -264,7 +366,6 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
         salario_pag = float(rec["valor_pagamento"]) if rec else 0.0
         salario_vale = float(rec["valor_vale"]) if rec else 0.0
 
-        # 2. Gastos por Conta/Cartão e Fonte Pagadora
         por_conta = conn.execute(
             text("""
                 SELECT
@@ -284,7 +385,6 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             {"ano": ano, "mes": mes},
         ).mappings().all()
 
-        # 3. Gastos por Categoria vs Teto Mensal
         por_categoria = conn.execute(
             text("""
                 SELECT
@@ -303,7 +403,6 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             {"ano": ano, "mes": mes},
         ).mappings().all()
 
-        # 4. Evolução Diária (Data da Compra)
         por_dia = conn.execute(
             text("""
                 SELECT data_compra::text AS dia, SUM(valor) AS total
@@ -315,7 +414,6 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             {"ano": ano, "mes": mes},
         ).mappings().all()
 
-        # 5. Evolução Mensal no Ano
         por_mes = conn.execute(
             text("""
                 SELECT mes_vencimento AS mes, SUM(valor) AS total
@@ -327,7 +425,6 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
             {"ano": ano},
         ).mappings().all()
 
-        # 6. Extrato do Mês
         lancamentos = conn.execute(
             text("""
                 SELECT
