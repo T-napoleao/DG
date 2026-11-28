@@ -1,3 +1,4 @@
+import io
 import os
 import json
 import logging
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 
+import pandas as pd
 import psycopg
 from psycopg.rows import dict_row
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
@@ -55,13 +57,52 @@ TEMPLATES_DIR = BASE_DIR / "templates"
 
 app = FastAPI(title="Gestão Financeira Pessoal")
 
-# Jinja2 configurado com cache_size=0 para evitar bug de chave de cache no Python 3.14
 jinja_env = Environment(
     loader=FileSystemLoader(str(TEMPLATES_DIR)),
     autoescape=select_autoescape(["html", "xml"]),
     cache_size=0,
 )
 templates = Jinja2Templates(env=jinja_env)
+
+MESES_MAP = {
+    "janeiro": 1, "fevereiro": 2, "março": 3, "marco": 3, "abril": 4,
+    "maio": 5, "junho": 6, "julho": 7, "agosto": 8,
+    "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12,
+}
+
+CAT_NORMALIZE = {
+    "bee": "Beer",
+    "Alimentação": "Despesas Alimentação",
+    "Combústivel": "Combustível",
+    "Farmacia": "Farmácia",
+    "Veiculo": "Veículo",
+    "Manutenção Veiculo": "Manutenção Veículo",
+    "São Tome das Letras": "Viagens",
+    "Brotas": "Viagens",
+    "Ano Novo": "Viagens",
+    "Escola": "Educação",
+    "Saúde": "Farmácia",
+    "Casa": "Conta de Casa",
+    "Despesas Casa": "Conta de Casa",
+    "Locomoção": "Combustível",
+    "Trabalho": "Diversos",
+    "Master Café": "Diversos",
+    "Grão Santo": "Lanche",
+}
+
+
+def parse_valor_br(v) -> float:
+    if isinstance(v, (int, float, Decimal)):
+        return float(v)
+    s = (
+        str(v)
+        .replace("R$", "")
+        .replace("\xa0", "")
+        .replace(" ", "")
+        .replace(".", "")
+        .replace(",", ".")
+    )
+    return float(s)
 
 
 def normalize_row(row: dict) -> dict:
@@ -344,6 +385,67 @@ async def interpretar_gasto(
     dados["categoria_id"] = cats[0]["id"] if cats else 1
     dados["origem_lancamento"] = "audio_ia" if audio_bytes else "texto_ia"
     return dados
+
+
+@app.post("/api/importar")
+async def importar_planilha(file: UploadFile = File(...)):
+    nome_arq = (file.filename or "").lower()
+    conteudo = await file.read()
+    if not conteudo:
+        raise HTTPException(400, "Arquivo vazio.")
+
+    if nome_arq.endswith(".csv"):
+        df = pd.read_csv(io.BytesIO(conteudo))
+    elif nome_arq.endswith((".xlsx", ".xls")):
+        df = pd.read_excel(io.BytesIO(conteudo))
+    else:
+        raise HTTPException(400, "Envie um arquivo .xlsx, .xls ou .csv.")
+
+    contas_rows = query_all("SELECT id, nome FROM contas")
+    cats_rows = query_all("SELECT id, nome FROM categorias")
+    contas_map = {r["nome"].lower(): r["id"] for r in contas_rows}
+    cats_map = {r["nome"].lower(): r["id"] for r in cats_rows}
+
+    inseridos = 0
+    with psycopg.connect(PG_CONNINFO) as conn:
+        with conn.cursor() as cur:
+            for _, row in df.iterrows():
+                venc_raw = str(row.get("Vencimento", row.get("mes_vencimento", "novembro"))).strip().lower()
+                if venc_raw.isdigit():
+                    mes_num = int(venc_raw)
+                else:
+                    mes_num = MESES_MAP.get(venc_raw, 11)
+
+                ano_num = int(row.get("Ano", row.get("ano_vencimento", 2026)))
+                dt_raw = row.get("Data", row.get("data_compra", date.today().isoformat()))
+                dt_compra = pd.to_datetime(dt_raw).date()
+
+                conta_raw = str(row.get("Conta", row.get("conta", "Itau"))).strip()
+                conta_id = contas_map.get(conta_raw.lower(), contas_map.get("itau", 1))
+
+                cat_raw = str(row.get("Categoria", row.get("categoria", "Diversos"))).strip()
+                cat_norm = CAT_NORMALIZE.get(cat_raw, cat_raw)
+                cat_id = cats_map.get(cat_norm.lower(), cats_map.get("diversos", 1))
+
+                desc = str(row.get("Descrição", row.get("Descricao", row.get("descricao", "Lançamento")))).strip()
+                val_raw = row.get("Valor", row.get("valor", 0))
+                valor_num = parse_valor_br(val_raw)
+                if valor_num <= 0:
+                    continue
+
+                cur.execute(
+                    """
+                    INSERT INTO despesas (
+                        ano_vencimento, mes_vencimento, data_compra, conta_id,
+                        categoria_id, descricao, valor, origem_lancamento
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'importacao')
+                    """,
+                    (ano_num, mes_num, dt_compra, int(conta_id), int(cat_id), desc, valor_num),
+                )
+                inseridos += 1
+        conn.commit()
+
+    return {"status": "ok", "importados": inseridos}
 
 
 @app.post("/api/despesas")
