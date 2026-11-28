@@ -1,1 +1,407 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Controle Financeiro Pessoal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans">
 
+  <!-- HEADER + FILTROS -->
+  <header class="bg-slate-900 text-white px-6 py-4 shadow flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h1 class="text-xl font-bold tracking-tight">Controle Financeiro & Conciliação</h1>
+      <p class="text-xs text-slate-400">Salário vs. Vale • Cartões & Despesas Diárias</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <select id="filtroMes" onchange="carregarDashboard()" class="bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm">
+        <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
+        <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
+        <option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option>
+        <option value="10">Outubro</option><option value="11" selected>Novembro</option><option value="12">Dezembro</option>
+      </select>
+      <select id="filtroAno" onchange="carregarDashboard()" class="bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm">
+        <option value="2025">2025</option>
+        <option value="2026" selected>2026</option>
+        <option value="2027">2027</option>
+      </select>
+      <button onclick="carregarDashboard()" class="bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded text-sm font-medium">Atualizar</button>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto p-4 md:p-6 space-y-6">
+
+    <!-- 1. LANÇAMENTO RÁPIDO POR TEXTO OU ÁUDIO (IA) -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+      <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Novo Lançamento (Texto Livre, Voz ou Manual)</h2>
+
+      <div class="flex flex-col md:flex-row gap-3 mb-4">
+        <input id="inputTextoIA" type="text"
+          placeholder='Ex: "Gastei 145,90 no Assaí no Atacadão hoje" ou "Jantar 90 reais no Itaú"'
+          class="flex-1 border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+        <button onclick="interpretarTexto()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold">
+          Interpretar Texto
+        </button>
+        <button id="btnAudio" onclick="alternarGravacao()" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2">
+          <span id="audioLabel">Gravar Áudio</span>
+        </button>
+      </div>
+
+      <!-- FORMULÁRIO DE CONFIRMAÇÃO / MANUAL -->
+      <form id="formDespesa" onsubmit="salvarDespesa(event)" class="grid grid-cols-2 md:grid-cols-7 gap-3 items-end bg-slate-50 p-3 rounded-lg border border-slate-200">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Data Compra</label>
+          <input id="fData" type="date" required class="w-full border rounded px-2.5 py-1.5 text-sm bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Fatura (Mês/Ano)</label>
+          <div class="flex gap-1">
+            <input id="fMes" type="number" min="1" max="12" required class="w-1/2 border rounded px-2 py-1.5 text-sm bg-white" />
+            <input id="fAno" type="number" min="2025" max="2035" required class="w-1/2 border rounded px-2 py-1.5 text-sm bg-white" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Conta / Cartão</label>
+          <select id="fConta" class="w-full border rounded px-2.5 py-1.5 text-sm bg-white"></select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Categoria</label>
+          <select id="fCategoria" class="w-full border rounded px-2.5 py-1.5 text-sm bg-white"></select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Descrição</label>
+          <input id="fDescricao" type="text" required placeholder="Local / Item" class="w-full border rounded px-2.5 py-1.5 text-sm bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Valor Total (R$)</label>
+          <input id="fValor" type="number" step="0.01" required placeholder="0,00" class="w-full border rounded px-2.5 py-1.5 text-sm bg-white" />
+        </div>
+        <div class="flex gap-2">
+          <div class="w-16">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Parc.</label>
+            <input id="fParcelas" type="number" min="1" max="48" value="1" class="w-full border rounded px-2 py-1.5 text-sm bg-white" />
+          </div>
+          <button type="submit" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-1.5 px-3 rounded text-sm">
+            Lançar
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 2. CONCILIAÇÃO SALÁRIO (PAGAMENTO) X VALE X CARTÕES -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Entradas do Mês -->
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Receitas do Mês (Salário & Vale)</h3>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Pagamento (Salário R$)</label>
+            <input id="inPagamento" type="number" step="0.01" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Vale (R$)</label>
+            <input id="inVale" type="number" step="0.01" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
+          </div>
+        </div>
+        <button onclick="salvarReceitas()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-semibold">
+          Salvar Receitas do Mês
+        </button>
+
+        <div class="border-t pt-3 space-y-2 text-sm">
+          <div class="flex justify-between">
+            <span class="text-slate-600">Saldo Pagamento (Salário - Faturas/Conta):</span>
+            <span id="kpiSaldoPag" class="font-bold">R$ 0,00</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-600">Saldo Vale (Vale - Cartões no Vale):</span>
+            <span id="kpiSaldoVale" class="font-bold">R$ 0,00</span>
+          </div>
+          <div class="flex justify-between text-base border-t pt-2">
+            <span class="font-bold">Resultado Líquido do Mês:</span>
+            <span id="kpiSaldoGeral" class="font-extrabold">R$ 0,00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Direcionamento das Faturas (Cartão X -> Pagamento ou Vale) -->
+      <div class="lg:col-span-2 bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Conciliação por Cartão / Conta</h3>
+          <span class="text-xs text-slate-400">Defina qual receita cobre cada fatura</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-slate-600 border-b">
+              <tr>
+                <th class="py-2 px-3">Conta / Cartão</th>
+                <th class="py-2 px-3">Tipo</th>
+                <th class="py-2 px-3 text-right">Fatura / Gasto Mês</th>
+                <th class="py-2 px-3">Pago Com</th>
+              </tr>
+            </thead>
+            <tbody id="tabelaContas" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. GRÁFICOS DE ACOMPANHAMENTO -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Evolução Mensal no Ano</h3>
+        <canvas id="chartMensal" height="140"></canvas>
+      </div>
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Gastos Diários no Mês (Data da Compra)</h3>
+        <canvas id="chartDiario" height="140"></canvas>
+      </div>
+    </section>
+
+    <!-- 4. RANKING DE CATEGORIAS VS. TETO ORÇAMENTÁRIO (MAIORES GASTOS) -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Maiores Gastos por Categoria & Controle de Teto</h3>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 text-slate-600 border-b">
+            <tr>
+              <th class="py-2 px-3">Categoria</th>
+              <th class="py-2 px-3">Grupo (50/30/20)</th>
+              <th class="py-2 px-3 text-center">Qtd.</th>
+              <th class="py-2 px-3 text-right">Gasto Real</th>
+              <th class="py-2 px-3 text-right">Teto Meta</th>
+              <th class="py-2 px-3">Status</th>
+            </tr>
+          </thead>
+          <tbody id="tabelaCategorias" class="divide-y"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 5. EXTRATO DETALHADO DO MÊS -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Lançamentos do Mês</h3>
+      <div class="overflow-x-auto max-h-96">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
+            <tr>
+              <th class="py-2 px-3">Data</th>
+              <th class="py-2 px-3">Conta</th>
+              <th class="py-2 px-3">Categoria</th>
+              <th class="py-2 px-3">Descrição</th>
+              <th class="py-2 px-3">Fonte</th>
+              <th class="py-2 px-3 text-right">Valor</th>
+            </tr>
+          </thead>
+          <tbody id="tabelaLancamentos" class="divide-y"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const fmtBRL = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    let chartMensal = null, chartDiario = null;
+    let mediaRecorder = null, audioChunks = [], gravando = false;
+
+    async function init() {
+      const hoje = new Date().toISOString().split('T')[0];
+      document.getElementById('fData').value = hoje;
+      document.getElementById('fMes').value = document.getElementById('filtroMes').value;
+      document.getElementById('fAno').value = document.getElementById('filtroAno').value;
+
+      const cfg = await (await fetch('/api/config')).json();
+      document.getElementById('fConta').innerHTML = cfg.contas.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
+      document.getElementById('fCategoria').innerHTML = cfg.categorias.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
+
+      await carregarDashboard();
+    }
+
+    async function interpretarTexto() {
+      const texto = document.getElementById('inputTextoIA').value.trim();
+      if (!texto) return;
+      const fd = new FormData();
+      fd.append('texto', texto);
+      const res = await (await fetch('/api/interpretar', { method: 'POST', body: fd })).json();
+      preencherFormularioIA(res);
+    }
+
+    async function alternarGravacao() {
+      const btn = document.getElementById('btnAudio');
+      const lbl = document.getElementById('audioLabel');
+      if (!gravando) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+        mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+        mediaRecorder.onstop = async () => {
+          const blob = new Blob(audioChunks, { type: 'audio/webm' });
+          const fd = new FormData();
+          fd.append('audio', blob, 'gasto.webm');
+          lbl.innerText = 'Processando...';
+          const res = await (await fetch('/api/interpretar', { method: 'POST', body: fd })).json();
+          preencherFormularioIA(res);
+          lbl.innerText = 'Gravar Áudio';
+        };
+        mediaRecorder.start();
+        gravando = true;
+        btn.classList.replace('bg-rose-600', 'bg-amber-600');
+        lbl.innerText = 'Parar & Enviar';
+      } else {
+        mediaRecorder.stop();
+        gravando = false;
+        btn.classList.replace('bg-amber-600', 'bg-rose-600');
+      }
+    }
+
+    function preencherFormularioIA(d) {
+      document.getElementById('fData').value = d.data_compra;
+      document.getElementById('fMes').value = d.mes_vencimento;
+      document.getElementById('fAno').value = d.ano_vencimento;
+      document.getElementById('fConta').value = d.conta_id;
+      document.getElementById('fCategoria').value = d.categoria_id;
+      document.getElementById('fDescricao').value = d.descricao;
+      document.getElementById('fValor').value = d.valor_eh_parcela ? (d.valor * d.total_parcelas).toFixed(2) : d.valor;
+      document.getElementById('fParcelas').value = d.total_parcelas || 1;
+    }
+
+    async function salvarDespesa(e) {
+      e.preventDefault();
+      const payload = {
+        data_compra: document.getElementById('fData').value,
+        mes_vencimento: Number(document.getElementById('fMes').value),
+        ano_vencimento: Number(document.getElementById('fAno').value),
+        conta_id: Number(document.getElementById('fConta').value),
+        categoria_id: Number(document.getElementById('fCategoria').value),
+        descricao: document.getElementById('fDescricao').value,
+        valor: Number(document.getElementById('fValor').value),
+        total_parcelas: Number(document.getElementById('fParcelas').value)
+      };
+      await fetch('/api/despesas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      document.getElementById('fDescricao').value = '';
+      document.getElementById('fValor').value = '';
+      document.getElementById('inputTextoIA').value = '';
+      await carregarDashboard();
+    }
+
+    async function salvarReceitas() {
+      await fetch('/api/receitas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ano: Number(document.getElementById('filtroAno').value),
+          mes: Number(document.getElementById('filtroMes').value),
+          valor_pagamento: Number(document.getElementById('inPagamento').value || 0),
+          valor_vale: Number(document.getElementById('inVale').value || 0)
+        })
+      });
+      await carregarDashboard();
+    }
+
+    async function alterarRegraConta(contaId, fonte) {
+      await fetch('/api/contas/regra', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conta_id: contaId, fonte_pagamento_padrao: fonte })
+      });
+      await carregarDashboard();
+    }
+
+    async function carregarDashboard() {
+      const ano = document.getElementById('filtroAno').value;
+      const mes = document.getElementById('filtroMes').value;
+      const data = await (await fetch(`/api/dashboard?ano=${ano}&mes=${mes}`)).json();
+
+      // Conciliação
+      const c = data.conciliacao;
+      document.getElementById('inPagamento').value = c.salario_pagamento;
+      document.getElementById('inVale').value = c.salario_vale;
+
+      const setKPI = (id, val) => {
+        const el = document.getElementById(id);
+        el.innerText = fmtBRL(val);
+        el.className = `font-bold ${val >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+      };
+      setKPI('kpiSaldoPag', c.saldo_pagamento);
+      setKPI('kpiSaldoVale', c.saldo_vale);
+      setKPI('kpiSaldoGeral', c.saldo_geral);
+
+      // Tabela Contas/Cartões
+      document.getElementById('tabelaContas').innerHTML = data.por_conta.map(r => `
+        <tr>
+          <td class="py-2 px-3 font-semibold">${r.conta}</td>
+          <td class="py-2 px-3 text-slate-500">${r.tipo === 'cartao_credito' ? 'Cartão' : 'Débito/Conta'}</td>
+          <td class="py-2 px-3 text-right font-bold">${fmtBRL(r.total)}</td>
+          <td class="py-2 px-3">
+            ${r.tipo === 'conta_corrente'
+              ? '<span class="px-2 py-0.5 rounded text-xs bg-slate-200 font-semibold">Pagamento (Fixo)</span>'
+              : `<select onchange="alterarRegraConta(${r.conta_id}, this.value)" class="border rounded px-2 py-1 text-xs font-semibold ${r.fonte_efetiva === 'vale' ? 'bg-amber-50 text-amber-800' : 'bg-blue-50 text-blue-800'}">
+                  <option value="pagamento" ${r.fonte_efetiva === 'pagamento' ? 'selected' : ''}>Pagamento (Salário)</option>
+                  <option value="vale" ${r.fonte_efetiva === 'vale' ? 'selected' : ''}>Vale</option>
+                </select>`
+            }
+          </td>
+        </tr>
+      `).join('');
+
+      // Tabela Categorias
+      document.getElementById('tabelaCategorias').innerHTML = data.por_categoria.map(cat => {
+        const estourou = cat.teto_mensal > 0 && cat.total > cat.teto_mensal;
+        return `
+          <tr>
+            <td class="py-2 px-3 font-semibold">${cat.categoria}</td>
+            <td class="py-2 px-3 text-slate-500">${cat.grupo}</td>
+            <td class="py-2 px-3 text-center">${cat.qtd_lancamentos}</td>
+            <td class="py-2 px-3 text-right font-bold">${fmtBRL(cat.total)}</td>
+            <td class="py-2 px-3 text-right text-slate-500">${fmtBRL(cat.teto_mensal)}</td>
+            <td class="py-2 px-3">
+              <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${estourou ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
+                ${estourou ? 'Acima do Teto' : 'Dentro da Meta'}
+              </span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      // Tabela Lançamentos
+      document.getElementById('tabelaLancamentos').innerHTML = data.lancamentos.map(l => `
+        <tr>
+          <td class="py-2 px-3">${l.data_compra}</td>
+          <td class="py-2 px-3 font-medium">${l.conta}</td>
+          <td class="py-2 px-3">${l.categoria}</td>
+          <td class="py-2 px-3">${l.descricao}</td>
+          <td class="py-2 px-3 uppercase text-xs font-semibold">${l.fonte_efetiva}</td>
+          <td class="py-2 px-3 text-right font-semibold">${fmtBRL(l.valor)}</td>
+        </tr>
+      `).join('');
+
+      // Gráficos
+      const mesesNomes = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+      const valsMes = Array(12).fill(0);
+      data.por_mes.forEach(m => valsMes[m.mes - 1] = Number(m.total));
+
+      if (chartMensal) chartMensal.destroy();
+      chartMensal = new Chart(document.getElementById('chartMensal'), {
+        type: 'bar',
+        data: { labels: mesesNomes, datasets: [{ label: 'Total Gasto (R$)', data: valsMes, backgroundColor: '#2563EB' }] }
+      });
+
+      if (chartDiario) chartDiario.destroy();
+      chartDiario = new Chart(document.getElementById('chartDiario'), {
+        type: 'line',
+        data: {
+          labels: data.por_dia.map(d => d.dia.slice(5)),
+          datasets: [{ label: 'Gasto no Dia (R$)', data: data.por_dia.map(d => Number(d.total)), borderColor: '#059669', tension: 0.25 }]
+        }
+      });
+    }
+
+    init();
+  </script>
+</body>
+</html>
