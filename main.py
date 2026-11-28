@@ -366,20 +366,29 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
         salario_pag = float(rec["valor_pagamento"]) if rec else 0.0
         salario_vale = float(rec["valor_vale"]) if rec else 0.0
 
+        # Gastos por Conta/Cartão e Fonte Pagadora (agrupamento seguro via CTE)
         por_conta = conn.execute(
             text("""
+                WITH gastos_conta AS (
+                    SELECT
+                        d.conta_id,
+                        COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao) AS fonte_efetiva,
+                        SUM(d.valor) AS total
+                    FROM despesas d
+                    JOIN contas c ON c.id = d.conta_id
+                    WHERE d.ano_vencimento = :ano AND d.mes_vencimento = :mes
+                    GROUP BY d.conta_id, COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao)
+                )
                 SELECT
                     c.id AS conta_id,
                     c.nome AS conta,
                     c.tipo,
                     c.fonte_pagamento_padrao,
                     c.cor_hex,
-                    COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao) AS fonte_efetiva,
-                    COALESCE(SUM(d.valor), 0) AS total
+                    COALESCE(gc.fonte_efetiva, c.fonte_pagamento_padrao) AS fonte_efetiva,
+                    COALESCE(gc.total, 0) AS total
                 FROM contas c
-                LEFT JOIN despesas d
-                    ON d.conta_id = c.id AND d.ano_vencimento = :ano AND d.mes_vencimento = :mes
-                GROUP BY c.id, c.nome, c.tipo, c.fonte_pagamento_padrao, c.cor_hex, fonte_efetiva
+                LEFT JOIN gastos_conta gc ON gc.conta_id = c.id
                 ORDER BY total DESC
             """),
             {"ano": ano, "mes": mes},
