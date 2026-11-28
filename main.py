@@ -4,12 +4,14 @@ import logging
 from decimal import Decimal
 from datetime import date
 from typing import Optional
+from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+
+import psycopg
+from psycopg.rows import dict_row
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
-from sqlalchemy import create_engine, text
-from sqlalchemy.pool import NullPool
 from google import genai
 from google.genai import types
 
@@ -25,21 +27,24 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 if not RAW_DATABASE_URL:
     raise RuntimeError("A variável de ambiente DATABASE_URL não está configurada.")
 
-DATABASE_URL = RAW_DATABASE_URL.strip()
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
-elif DATABASE_URL.startswith("postgresql://"):
-    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
-if "sslmode=" not in DATABASE_URL:
-    separator = "&" if "?" in DATABASE_URL else "?"
-    DATABASE_URL = f"{DATABASE_URL}{separator}sslmode=require"
+def build_psycopg_conninfo(raw_url: str) -> str:
+    url = raw_url.strip()
+    if url.startswith("postgresql+psycopg://"):
+        url = url.replace("postgresql+psycopg://", "postgresql://", 1)
+    elif url.startswith("postgresql+psycopg2://"):
+        url = url.replace("postgresql+psycopg2://", "postgresql://", 1)
+    elif url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql://", 1)
 
-engine = create_engine(
-    DATABASE_URL,
-    poolclass=NullPool,
-    connect_args={"sslmode": "require"},
-)
+    parsed = urlparse(url)
+    query_params = dict(parse_qsl(parsed.query))
+    query_params.setdefault("sslmode", "require")
+    new_query = urlencode(query_params)
+    return urlunparse(parsed._replace(query=new_query))
+
+
+PG_CONNINFO = build_psycopg_conninfo(RAW_DATABASE_URL)
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
@@ -47,21 +52,31 @@ app = FastAPI(title="Gestão Financeira Pessoal")
 templates = Jinja2Templates(directory="templates")
 
 
-def fetch_dicts(conn, sql: str, params: Optional[dict] = None) -> list[dict]:
-    """Executa SQL e converte linhas para dicionários seguros sem usar .mappings()."""
-    res = conn.execute(text(sql), params or {})
-    keys = list(res.keys())
-    rows = res.fetchall()
-    output = []
-    for row in rows:
-        item = {}
-        for k, v in zip(keys, row):
-            if isinstance(v, Decimal):
-                item[k] = float(v)
-            else:
-                item[k] = v
-        output.append(item)
-    return output
+def normalize_row(row: dict) -> dict:
+    clean = {}
+    for k, v in row.items():
+        if isinstance(v, Decimal):
+            clean[str(k)] = float(v)
+        elif isinstance(v, date):
+            clean[str(k)] = v.isoformat()
+        else:
+            clean[str(k)] = v
+    return clean
+
+
+def query_all(sql: str, params: tuple = ()) -> list[dict]:
+    with psycopg.connect(PG_CONNINFO, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+            return [normalize_row(r) for r in rows]
+
+
+def execute_sql(sql: str, params: tuple = ()) -> None:
+    with psycopg.connect(PG_CONNINFO) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+        conn.commit()
 
 
 def garantir_estrutura_banco():
@@ -145,9 +160,10 @@ def garantir_estrutura_banco():
         criado_em TIMESTAMPTZ DEFAULT NOW()
     );
     """
-    with engine.begin() as conn:
-        for stmt in [s.strip() for s in ddl.split(";") if s.strip()]:
-            conn.execute(text(stmt))
+    with psycopg.connect(PG_CONNINFO) as conn:
+        with conn.cursor() as cur:
+            cur.execute(ddl)
+        conn.commit()
 
 
 @app.on_event("startup")
@@ -246,22 +262,18 @@ def home(request: Request):
 
 @app.get("/health")
 def health_check():
-    with engine.connect() as conn:
-        conn.execute(text("SELECT 1"))
+    query_all("SELECT 1 AS ok")
     return {"status": "healthy"}
 
 
 @app.get("/api/config")
 def get_config():
-    with engine.connect() as conn:
-        contas = fetch_dicts(
-            conn,
-            "SELECT id, nome, tipo, fonte_pagamento_padrao, cor_hex FROM contas WHERE ativo = TRUE ORDER BY id",
-        )
-        categorias = fetch_dicts(
-            conn,
-            "SELECT id, nome, grupo, teto_mensal FROM categorias WHERE ativo = TRUE ORDER BY nome",
-        )
+    contas = query_all(
+        "SELECT id, nome, tipo, fonte_pagamento_padrao, cor_hex FROM contas WHERE ativo = TRUE ORDER BY id"
+    )
+    categorias = query_all(
+        "SELECT id, nome, grupo, teto_mensal FROM categorias WHERE ativo = TRUE ORDER BY nome"
+    )
     return {"contas": contas, "categorias": categorias}
 
 
@@ -269,33 +281,26 @@ def get_config():
 def atualizar_regra_conta(payload: RegraContaInput):
     if payload.fonte_pagamento_padrao not in ("pagamento", "vale"):
         raise HTTPException(400, "Fonte inválida. Use 'pagamento' ou 'vale'.")
-    with engine.begin() as conn:
-        conn.execute(
-            text("UPDATE contas SET fonte_pagamento_padrao = :fonte WHERE id = :id"),
-            {"fonte": payload.fonte_pagamento_padrao, "id": payload.conta_id},
-        )
+    execute_sql(
+        "UPDATE contas SET fonte_pagamento_padrao = %s WHERE id = %s",
+        (str(payload.fonte_pagamento_padrao), int(payload.conta_id)),
+    )
     return {"status": "ok"}
 
 
 @app.post("/api/receitas")
 def salvar_receita(payload: ReceitaInput):
-    with engine.begin() as conn:
-        conn.execute(
-            text("""
-                INSERT INTO receitas_mensais (ano, mes, valor_pagamento, valor_vale)
-                VALUES (:ano, :mes, :pag, :vale)
-                ON CONFLICT (ano, mes) DO UPDATE SET
-                    valor_pagamento = EXCLUDED.valor_pagamento,
-                    valor_vale = EXCLUDED.valor_vale,
-                    atualizado_em = NOW()
-            """),
-            {
-                "ano": payload.ano,
-                "mes": payload.mes,
-                "pag": payload.valor_pagamento,
-                "vale": payload.valor_vale,
-            },
-        )
+    execute_sql(
+        """
+        INSERT INTO receitas_mensais (ano, mes, valor_pagamento, valor_vale)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (ano, mes) DO UPDATE SET
+            valor_pagamento = EXCLUDED.valor_pagamento,
+            valor_vale = EXCLUDED.valor_vale,
+            atualizado_em = NOW()
+        """,
+        (int(payload.ano), int(payload.mes), float(payload.valor_pagamento), float(payload.valor_vale)),
+    )
     return {"status": "ok"}
 
 
@@ -312,173 +317,165 @@ async def interpretar_gasto(
 
     dados = extrair_despesa_com_ia(texto=texto, audio_bytes=audio_bytes, mime_type=mime)
 
-    with engine.connect() as conn:
-        conta = conn.execute(
-            text("SELECT id FROM contas WHERE nome ILIKE :n LIMIT 1"), {"n": dados.get("conta", "Itau")}
-        ).scalar()
-        cat = conn.execute(
-            text("SELECT id FROM categorias WHERE nome ILIKE :n LIMIT 1"), {"n": dados.get("categoria", "Diversos")}
-        ).scalar()
+    contas = query_all("SELECT id FROM contas WHERE nome ILIKE %s LIMIT 1", (str(dados.get("conta", "Itau")),))
+    cats = query_all("SELECT id FROM categorias WHERE nome ILIKE %s LIMIT 1", (str(dados.get("categoria", "Diversos")),))
 
-    dados["conta_id"] = conta or 1
-    dados["categoria_id"] = cat or 1
+    dados["conta_id"] = contas[0]["id"] if contas else 1
+    dados["categoria_id"] = cats[0]["id"] if cats else 1
     dados["origem_lancamento"] = "audio_ia" if audio_bytes else "texto_ia"
     return dados
 
 
 @app.post("/api/despesas")
 def criar_despesa(item: DespesaInput):
-    valor_parcela = round(item.valor / item.total_parcelas, 2)
-    mes_atual = item.mes_vencimento
-    ano_atual = item.ano_vencimento
+    valor_parcela = round(float(item.valor) / int(item.total_parcelas), 2)
+    mes_atual = int(item.mes_vencimento)
+    ano_atual = int(item.ano_vencimento)
 
-    with engine.begin() as conn:
-        for p in range(1, item.total_parcelas + 1):
-            desc = f"{item.descricao} ({p}/{item.total_parcelas})" if item.total_parcelas > 1 else item.descricao
-            conn.execute(
-                text("""
+    with psycopg.connect(PG_CONNINFO) as conn:
+        with conn.cursor() as cur:
+            for p in range(1, int(item.total_parcelas) + 1):
+                desc = f"{item.descricao} ({p}/{item.total_parcelas})" if item.total_parcelas > 1 else item.descricao
+                cur.execute(
+                    """
                     INSERT INTO despesas (
                         ano_vencimento, mes_vencimento, data_compra, conta_id,
                         categoria_id, descricao, valor, parcela_atual, total_parcelas,
                         fonte_pagamento_override, origem_lancamento
                     ) VALUES (
-                        :ano, :mes, :data_compra, :conta_id,
-                        :categoria_id, :descricao, :valor, :p_atual, :p_total,
-                        :override, :origem
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s,
+                        %s, %s
                     )
-                """),
-                {
-                    "ano": ano_atual,
-                    "mes": mes_atual,
-                    "data_compra": item.data_compra,
-                    "conta_id": item.conta_id,
-                    "categoria_id": item.categoria_id,
-                    "descricao": desc,
-                    "valor": valor_parcela,
-                    "p_atual": p,
-                    "p_total": item.total_parcelas,
-                    "override": item.fonte_pagamento_override,
-                    "origem": item.origem_lancamento,
-                },
-            )
-            mes_atual += 1
-            if mes_atual > 12:
-                mes_atual = 1
-                ano_atual += 1
+                    """,
+                    (
+                        ano_atual,
+                        mes_atual,
+                        item.data_compra,
+                        int(item.conta_id),
+                        int(item.categoria_id),
+                        str(desc),
+                        float(valor_parcela),
+                        int(p),
+                        int(item.total_parcelas),
+                        item.fonte_pagamento_override,
+                        str(item.origem_lancamento),
+                    ),
+                )
+                mes_atual += 1
+                if mes_atual > 12:
+                    mes_atual = 1
+                    ano_atual += 1
+        conn.commit()
 
-    return {"status": "ok", "parcelas_criadas": item.total_parcelas}
+    return {"status": "ok", "parcelas_criadas": int(item.total_parcelas)}
 
 
 @app.delete("/api/despesas/{despesa_id}")
 def excluir_despesa(despesa_id: str):
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM despesas WHERE id::text = :id"), {"id": despesa_id})
+    execute_sql("DELETE FROM despesas WHERE id::text = %s", (str(despesa_id),))
     return {"status": "ok"}
 
 
 @app.get("/api/dashboard")
 def get_dashboard(ano: int = 2026, mes: int = 11):
-    with engine.connect() as conn:
-        receitas = fetch_dicts(
-            conn,
-            "SELECT valor_pagamento, valor_vale FROM receitas_mensais WHERE ano = :ano AND mes = :mes",
-            {"ano": ano, "mes": mes},
-        )
-        salario_pag = float(receitas[0]["valor_pagamento"]) if receitas else 0.0
-        salario_vale = float(receitas[0]["valor_vale"]) if receitas else 0.0
+    ano = int(ano)
+    mes = int(mes)
 
-        por_conta = fetch_dicts(
-            conn,
-            """
-            WITH gastos_conta AS (
-                SELECT
-                    d.conta_id,
-                    COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao) AS fonte_efetiva,
-                    SUM(d.valor) AS total
-                FROM despesas d
-                JOIN contas c ON c.id = d.conta_id
-                WHERE d.ano_vencimento = :ano AND d.mes_vencimento = :mes
-                GROUP BY d.conta_id, COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao)
-            )
+    receitas = query_all(
+        "SELECT valor_pagamento, valor_vale FROM receitas_mensais WHERE ano = %s AND mes = %s",
+        (ano, mes),
+    )
+    salario_pag = float(receitas[0]["valor_pagamento"]) if receitas else 0.0
+    salario_vale = float(receitas[0]["valor_vale"]) if receitas else 0.0
+
+    por_conta = query_all(
+        """
+        WITH gastos_conta AS (
             SELECT
-                c.id AS conta_id,
-                c.nome AS conta,
-                c.tipo,
-                c.fonte_pagamento_padrao,
-                c.cor_hex,
-                COALESCE(gc.fonte_efetiva, c.fonte_pagamento_padrao) AS fonte_efetiva,
-                COALESCE(gc.total, 0) AS total
-            FROM contas c
-            LEFT JOIN gastos_conta gc ON gc.conta_id = c.id
-            ORDER BY total DESC
-            """,
-            {"ano": ano, "mes": mes},
-        )
-
-        por_categoria = fetch_dicts(
-            conn,
-            """
-            SELECT
-                cat.nome AS categoria,
-                cat.grupo,
-                cat.teto_mensal,
-                COALESCE(SUM(d.valor), 0) AS total,
-                COUNT(d.id) AS qtd_lancamentos
-            FROM categorias cat
-            LEFT JOIN despesas d
-                ON d.categoria_id = cat.id AND d.ano_vencimento = :ano AND d.mes_vencimento = :mes
-            GROUP BY cat.nome, cat.grupo, cat.teto_mensal
-            HAVING COALESCE(SUM(d.valor), 0) > 0
-            ORDER BY total DESC
-            """,
-            {"ano": ano, "mes": mes},
-        )
-
-        por_dia = fetch_dicts(
-            conn,
-            """
-            SELECT data_compra::text AS dia, SUM(valor) AS total
-            FROM despesas
-            WHERE ano_vencimento = :ano AND mes_vencimento = :mes
-            GROUP BY data_compra
-            ORDER BY data_compra
-            """,
-            {"ano": ano, "mes": mes},
-        )
-
-        por_mes = fetch_dicts(
-            conn,
-            """
-            SELECT mes_vencimento AS mes, SUM(valor) AS total
-            FROM despesas
-            WHERE ano_vencimento = :ano
-            GROUP BY mes_vencimento
-            ORDER BY mes_vencimento
-            """,
-            {"ano": ano},
-        )
-
-        lancamentos = fetch_dicts(
-            conn,
-            """
-            SELECT
-                d.id::text AS id,
-                d.data_compra::text AS data_compra,
-                c.nome AS conta,
-                cat.nome AS categoria,
-                d.descricao AS descricao,
-                d.valor AS valor,
+                d.conta_id,
                 COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao) AS fonte_efetiva,
-                d.origem_lancamento AS origem_lancamento
+                SUM(d.valor) AS total
             FROM despesas d
             JOIN contas c ON c.id = d.conta_id
-            JOIN categorias cat ON cat.id = d.categoria_id
-            WHERE d.ano_vencimento = :ano AND d.mes_vencimento = :mes
-            ORDER BY d.data_compra DESC, d.criado_em DESC
-            LIMIT 150
-            """,
-            {"ano": ano, "mes": mes},
+            WHERE d.ano_vencimento = %s AND d.mes_vencimento = %s
+            GROUP BY d.conta_id, COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao)
         )
+        SELECT
+            c.id AS conta_id,
+            c.nome AS conta,
+            c.tipo,
+            c.fonte_pagamento_padrao,
+            c.cor_hex,
+            COALESCE(gc.fonte_efetiva, c.fonte_pagamento_padrao) AS fonte_efetiva,
+            COALESCE(gc.total, 0) AS total
+        FROM contas c
+        LEFT JOIN gastos_conta gc ON gc.conta_id = c.id
+        ORDER BY total DESC
+        """,
+        (ano, mes),
+    )
+
+    por_categoria = query_all(
+        """
+        SELECT
+            cat.nome AS categoria,
+            cat.grupo,
+            cat.teto_mensal,
+            COALESCE(SUM(d.valor), 0) AS total,
+            COUNT(d.id) AS qtd_lancamentos
+        FROM categorias cat
+        LEFT JOIN despesas d
+            ON d.categoria_id = cat.id AND d.ano_vencimento = %s AND d.mes_vencimento = %s
+        GROUP BY cat.nome, cat.grupo, cat.teto_mensal
+        HAVING COALESCE(SUM(d.valor), 0) > 0
+        ORDER BY total DESC
+        """,
+        (ano, mes),
+    )
+
+    por_dia = query_all(
+        """
+        SELECT data_compra::text AS dia, SUM(valor) AS total
+        FROM despesas
+        WHERE ano_vencimento = %s AND mes_vencimento = %s
+        GROUP BY data_compra
+        ORDER BY data_compra
+        """,
+        (ano, mes),
+    )
+
+    por_mes = query_all(
+        """
+        SELECT mes_vencimento AS mes, SUM(valor) AS total
+        FROM despesas
+        WHERE ano_vencimento = %s
+        GROUP BY mes_vencimento
+        ORDER BY mes_vencimento
+        """,
+        (ano,),
+    )
+
+    lancamentos = query_all(
+        """
+        SELECT
+            d.id::text AS id,
+            d.data_compra::text AS data_compra,
+            c.nome AS conta,
+            cat.nome AS categoria,
+            d.descricao AS descricao,
+            d.valor AS valor,
+            COALESCE(d.fonte_pagamento_override, c.fonte_pagamento_padrao) AS fonte_efetiva,
+            d.origem_lancamento AS origem_lancamento
+        FROM despesas d
+        JOIN contas c ON c.id = d.conta_id
+        JOIN categorias cat ON cat.id = d.categoria_id
+        WHERE d.ano_vencimento = %s AND d.mes_vencimento = %s
+        ORDER BY d.data_compra DESC, d.criado_em DESC
+        LIMIT 150
+        """,
+        (ano, mes),
+    )
 
     gasto_pagamento = sum(float(r["total"]) for r in por_conta if r["fonte_efetiva"] == "pagamento")
     gasto_vale = sum(float(r["total"]) for r in por_conta if r["fonte_efetiva"] == "vale")
