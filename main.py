@@ -12,7 +12,7 @@ from google import genai
 from google.genai import types
 
 # ==============================================================================
-# 1. CONFIGURAÇÃO DO BANCO DE DADOS (SUPABASE TRANSACTION POOLER + SSL)
+# 1. CONFIGURAÇÃO DO BANCO DE DADOS (SUPABASE TRANSACTION POOLER + PSYCOPG3 + SSL)
 # ==============================================================================
 RAW_DATABASE_URL = os.getenv("DATABASE_URL")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -20,8 +20,12 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 if not RAW_DATABASE_URL:
     raise RuntimeError("A variável de ambiente DATABASE_URL não está configurada.")
 
-# Garante o prefixo postgresql:// exigido pelo SQLAlchemy 2.0+
-DATABASE_URL = RAW_DATABASE_URL.replace("postgres://", "postgresql://", 1)
+# Garante o driver psycopg (v3) exigido pelo SQLAlchemy 2.1+
+DATABASE_URL = RAW_DATABASE_URL.strip()
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
 # Adiciona sslmode=require automaticamente caso não esteja presente na URL
 if "sslmode=" not in DATABASE_URL:
