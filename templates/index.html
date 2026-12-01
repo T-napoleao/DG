@@ -129,14 +129,18 @@
         </div>
         <span id="badgeMesAtualReceitas" class="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200"></span>
 
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Pagamento (Salário R$)</label>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Pagamento (R$)</label>
             <input id="inPagamento" type="number" step="0.01" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Vale (R$)</label>
             <input id="inVale" type="number" step="0.01" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Receita Adicional (R$)</label>
+            <input id="inAdicional" type="number" step="0.01" placeholder="0,00" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
           </div>
         </div>
         <button type="button" onclick="salvarReceitas()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-semibold">
@@ -144,6 +148,10 @@
         </button>
 
         <div class="border-t pt-3 space-y-2 text-sm">
+          <div class="flex justify-between">
+            <span class="text-slate-600">Receita Adicional no Mês:</span>
+            <span id="kpiReceitaAdicional" class="font-bold text-blue-700">R$ 0,00</span>
+          </div>
           <div class="flex justify-between">
             <span class="text-slate-600">Saldo Pagamento (Salário - Faturas/Conta):</span>
             <span id="kpiSaldoPag" class="font-bold">R$ 0,00</span>
@@ -201,7 +209,7 @@
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Evolução Mensal no Ano</h3>
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Evolução de Despesas Mensal no Ano</h3>
           <div class="flex items-center gap-2">
             <span id="badgeMesAtualMensal" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200"></span>
             <select id="filtroAnoMensal" onchange="sincronizarFiltroGlobal('ano', this.value)" class="border border-blue-400 bg-blue-50 text-blue-950 font-semibold rounded px-2.5 py-1 text-xs">
@@ -216,9 +224,9 @@
 
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Gastos Diários no Mês (Data da Compra)</h3>
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Evolução de Receitas Mensal no Ano</h3>
           <div class="flex flex-wrap items-center gap-2">
-            <span id="badgeMesAtualDiario" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200"></span>
+            <span id="badgeMesAtualReceitasGrafico" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200"></span>
             <select id="filtroMesDiario" onchange="sincronizarFiltroGlobal('mes', this.value)" class="border border-blue-400 bg-blue-50 text-blue-950 font-semibold rounded px-2.5 py-1 text-xs">
               <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
               <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
@@ -232,7 +240,7 @@
             </select>
           </div>
         </div>
-        <canvas id="chartDiario" height="160"></canvas>
+        <canvas id="chartReceitasMensal" height="160"></canvas>
       </div>
     </section>
 
@@ -335,7 +343,7 @@
       'filtroAnoLancamentos'
     ];
 
-    let chartMensal = null, chartDiario = null;
+    let chartMensal = null, chartReceitasMensal = null;
     let mediaRecorder = null, audioChunks = [], gravando = false;
     let categoriasCache = [];
     let contasCadastradasCache = [];
@@ -382,7 +390,7 @@
         'badgeMesAtualReceitas',
         'badgeMesAtualConciliacao',
         'badgeMesAtualMensal',
-        'badgeMesAtualDiario',
+        'badgeMesAtualReceitasGrafico',
         'badgeMesAtualCategoria',
         'badgeMesAtualLancamentos'
       ].forEach(id => {
@@ -591,7 +599,8 @@
           ano: Number(document.getElementById('filtroAnoReceitas').value),
           mes: Number(document.getElementById('filtroMesReceitas').value),
           valor_pagamento: Number(document.getElementById('inPagamento').value || 0),
-          valor_vale: Number(document.getElementById('inVale').value || 0)
+          valor_vale: Number(document.getElementById('inVale').value || 0),
+          valor_adicional: Number(document.getElementById('inAdicional').value || 0)
         })
       });
       if (resp.ok) {
@@ -731,6 +740,8 @@
       const c = data.conciliacao;
       document.getElementById('inPagamento').value = c.salario_pagamento;
       document.getElementById('inVale').value = c.salario_vale;
+      document.getElementById('inAdicional').value = c.receita_adicional ?? 0;
+      document.getElementById('kpiReceitaAdicional').innerText = fmtBRL(c.receita_adicional ?? 0);
 
       const setKPI = (id, val) => {
         const el = document.getElementById(id);
@@ -773,10 +784,10 @@
       // Tabelas Individuais por Conta (Vencimentos do Mês)
       renderTabelasIndividuaisPorConta(data.lancamentos, ano, mes);
 
-      // Gráficos em Barras com Valores Exibidos
+      // Gráfico 1: Evolução de Despesas Mensal no Ano
       const valsMes = Array(12).fill(0);
       data.por_mes.forEach(m => { valsMes[m.mes - 1] = Number(m.total); });
-      const coresMes = mesesCurtos.map((_, idx) => (idx + 1) === mes ? '#059669' : '#2563EB');
+      const coresDespesas = mesesCurtos.map((_, idx) => (idx + 1) === mes ? '#1d4ed8' : '#2563EB');
 
       if (chartMensal) chartMensal.destroy();
       chartMensal = new Chart(document.getElementById('chartMensal'), {
@@ -784,9 +795,9 @@
         data: {
           labels: mesesCurtos,
           datasets: [{
-            label: 'Total Gasto (R$)',
+            label: 'Total Despesas (R$)',
             data: valsMes,
-            backgroundColor: coresMes,
+            backgroundColor: coresDespesas,
             borderRadius: 4
           }]
         },
@@ -797,18 +808,23 @@
         plugins: [datalabelsBarPlugin]
       });
 
-      const diasLabels = data.por_dia.map(d => d.dia.slice(5));
-      const diasValores = data.por_dia.map(d => Number(d.total));
+      // Gráfico 2: Evolução de Receitas Mensal no Ano
+      const valsReceitasMes = Array(12).fill(0);
+      (data.receitas_por_mes || []).forEach(r => {
+        const idx = Number(r.mes) - 1;
+        if (idx >= 0 && idx < 12) valsReceitasMes[idx] = Number(r.total);
+      });
+      const coresReceitas = mesesCurtos.map((_, idx) => (idx + 1) === mes ? '#047857' : '#059669');
 
-      if (chartDiario) chartDiario.destroy();
-      chartDiario = new Chart(document.getElementById('chartDiario'), {
+      if (chartReceitasMensal) chartReceitasMensal.destroy();
+      chartReceitasMensal = new Chart(document.getElementById('chartReceitasMensal'), {
         type: 'bar',
         data: {
-          labels: diasLabels,
+          labels: mesesCurtos,
           datasets: [{
-            label: 'Gasto no Dia (R$)',
-            data: diasValores,
-            backgroundColor: '#059669',
+            label: 'Total Receitas (R$)',
+            data: valsReceitasMes,
+            backgroundColor: coresReceitas,
             borderRadius: 4
           }]
         },
