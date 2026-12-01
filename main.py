@@ -192,10 +192,14 @@ def garantir_estrutura_banco():
         mes INT NOT NULL CHECK (mes BETWEEN 1 AND 12),
         valor_pagamento NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
         valor_vale NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        valor_adicional NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
         observacao TEXT,
         atualizado_em TIMESTAMPTZ DEFAULT NOW(),
         UNIQUE (ano, mes)
     );
+
+    ALTER TABLE receitas_mensais
+    ADD COLUMN IF NOT EXISTS valor_adicional NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
 
     CREATE TABLE IF NOT EXISTS despesas (
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -258,6 +262,7 @@ class ReceitaInput(BaseModel):
     mes: int
     valor_pagamento: float
     valor_vale: float
+    valor_adicional: float = 0.0
 
 
 class RegraContaInput(BaseModel):
@@ -353,14 +358,21 @@ def atualizar_regra_conta(payload: RegraContaInput):
 def salvar_receita(payload: ReceitaInput):
     execute_sql(
         """
-        INSERT INTO receitas_mensais (ano, mes, valor_pagamento, valor_vale)
-        VALUES (%s, %s, %s, %s)
+        INSERT INTO receitas_mensais (ano, mes, valor_pagamento, valor_vale, valor_adicional)
+        VALUES (%s, %s, %s, %s, %s)
         ON CONFLICT (ano, mes) DO UPDATE SET
             valor_pagamento = EXCLUDED.valor_pagamento,
             valor_vale = EXCLUDED.valor_vale,
+            valor_adicional = EXCLUDED.valor_adicional,
             atualizado_em = NOW()
         """,
-        (int(payload.ano), int(payload.mes), float(payload.valor_pagamento), float(payload.valor_vale)),
+        (
+            int(payload.ano),
+            int(payload.mes),
+            float(payload.valor_pagamento),
+            float(payload.valor_vale),
+            float(payload.valor_adicional),
+        ),
     )
     return {"status": "ok"}
 
@@ -418,7 +430,7 @@ async def importar_planilha(file: UploadFile = File(...)):
 
                 ano_num = int(row.get("Ano", row.get("ano_vencimento", 2026)))
                 dt_raw = row.get("Data", row.get("data_compra", date.today().isoformat()))
-                dt_compra = pd.to_datetime(dt_raw).date()
+                dt_compra = pd.to_datetime(dt_raw, dayfirst=True).date()
 
                 conta_raw = str(row.get("Conta", row.get("conta", "Itau"))).strip()
                 conta_id = contas_map.get(conta_raw.lower(), contas_map.get("itau", 1))
@@ -500,16 +512,36 @@ def excluir_despesa(despesa_id: str):
 
 
 @app.get("/api/dashboard")
-def get_dashboard(ano: int = 2026, mes: int = 11):
+def get_dashboard(ano: int = 2026, mes: int = 12):
     ano = int(ano)
     mes = int(mes)
 
     receitas = query_all(
-        "SELECT valor_pagamento, valor_vale FROM receitas_mensais WHERE ano = %s AND mes = %s",
+        """
+        SELECT
+            valor_pagamento,
+            valor_vale,
+            COALESCE(valor_adicional, 0) AS valor_adicional
+        FROM receitas_mensais
+        WHERE ano = %s AND mes = %s
+        """,
         (ano, mes),
     )
     salario_pag = float(receitas[0]["valor_pagamento"]) if receitas else 0.0
     salario_vale = float(receitas[0]["valor_vale"]) if receitas else 0.0
+    receita_adicional = float(receitas[0]["valor_adicional"]) if receitas else 0.0
+
+    receitas_por_mes = query_all(
+        """
+        SELECT
+            mes,
+            (COALESCE(valor_pagamento, 0) + COALESCE(valor_vale, 0) + COALESCE(valor_adicional, 0)) AS total
+        FROM receitas_mensais
+        WHERE ano = %s
+        ORDER BY mes
+        """,
+        (ano,),
+    )
 
     por_conta = query_all(
         """
@@ -583,7 +615,10 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
         SELECT
             d.id::text AS id,
             d.data_compra::text AS data_compra,
+            d.ano_vencimento AS ano_vencimento,
+            d.mes_vencimento AS mes_vencimento,
             c.nome AS conta,
+            c.tipo AS tipo_conta,
             cat.nome AS categoria,
             d.descricao AS descricao,
             d.valor AS valor,
@@ -601,22 +636,26 @@ def get_dashboard(ano: int = 2026, mes: int = 11):
 
     gasto_pagamento = sum(float(r["total"]) for r in por_conta if r["fonte_efetiva"] == "pagamento")
     gasto_vale = sum(float(r["total"]) for r in por_conta if r["fonte_efetiva"] == "vale")
+    renda_total = salario_pag + salario_vale + receita_adicional
+    gasto_total = gasto_pagamento + gasto_vale
 
     return {
         "conciliacao": {
             "salario_pagamento": salario_pag,
             "salario_vale": salario_vale,
-            "renda_total": salario_pag + salario_vale,
+            "receita_adicional": receita_adicional,
+            "renda_total": renda_total,
             "gasto_pagamento": gasto_pagamento,
             "gasto_vale": gasto_vale,
-            "gasto_total": gasto_pagamento + gasto_vale,
+            "gasto_total": gasto_total,
             "saldo_pagamento": salario_pag - gasto_pagamento,
             "saldo_vale": salario_vale - gasto_vale,
-            "saldo_geral": (salario_pag + salario_vale) - (gasto_pagamento + gasto_vale),
+            "saldo_geral": renda_total - gasto_total,
         },
         "por_conta": por_conta,
         "por_categoria": por_categoria,
         "por_dia": por_dia,
         "por_mes": por_mes,
+        "receitas_por_mes": receitas_por_mes,
         "lancamentos": lancamentos,
     }
