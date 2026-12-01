@@ -231,12 +231,12 @@
       </div>
     </section>
 
-    <!-- 5. LANÇAMENTOS DO MÊS (APENAS VENCIMENTOS DO MÊS, DIVIDIDOS POR TIPO DE CONTA) -->
+    <!-- 5. LANÇAMENTOS DO MÊS (APENAS VENCIMENTOS DO MÊS, UMA TABELA INDIVIDUAL POR CONTA) -->
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <div>
           <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Lançamentos do Mês (Vencimentos do Mês)</h3>
-          <p class="text-xs text-slate-400">Exibe exclusivamente os vencimentos do mês selecionado, mesmo quando a data da compra ocorreu em outro mês</p>
+          <p class="text-xs text-slate-400">Exibe exclusivamente os vencimentos do mês selecionado, separados em tabela individual por conta (Itau, Bradesco, Magazini, Atacadão, Conta)</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span id="badgeMesAtualLancamentos" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200"></span>
@@ -250,55 +250,8 @@
         </div>
       </div>
 
-      <!-- TABELA 1: CARTÕES DE CRÉDITO -->
-      <div class="space-y-2">
-        <div class="flex items-center justify-between">
-          <h4 class="text-xs font-bold uppercase tracking-wider text-blue-700">Cartões de Crédito (Vencimentos no Mês)</h4>
-          <span id="totalCartoesMes" class="text-xs font-bold text-slate-700">Total: R$ 0,00</span>
-        </div>
-        <div class="overflow-x-auto max-h-80 border border-slate-200 rounded-lg">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
-              <tr>
-                <th class="py-2 px-3">Data Compra</th>
-                <th class="py-2 px-3">Vencimento</th>
-                <th class="py-2 px-3">Cartão</th>
-                <th class="py-2 px-3">Categoria</th>
-                <th class="py-2 px-3">Descrição</th>
-                <th class="py-2 px-3">Fonte</th>
-                <th class="py-2 px-3 text-right">Valor</th>
-                <th class="py-2 px-3 text-center">Ação</th>
-              </tr>
-            </thead>
-            <tbody id="tabelaLancamentosCartao" class="divide-y"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- TABELA 2: CONTA / DÉBITO -->
-      <div class="space-y-2">
-        <div class="flex items-center justify-between">
-          <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-700">Conta / Débito (Vencimentos no Mês)</h4>
-          <span id="totalContaMes" class="text-xs font-bold text-slate-700">Total: R$ 0,00</span>
-        </div>
-        <div class="overflow-x-auto max-h-80 border border-slate-200 rounded-lg">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
-              <tr>
-                <th class="py-2 px-3">Data Compra</th>
-                <th class="py-2 px-3">Vencimento</th>
-                <th class="py-2 px-3">Conta</th>
-                <th class="py-2 px-3">Categoria</th>
-                <th class="py-2 px-3">Descrição</th>
-                <th class="py-2 px-3">Fonte</th>
-                <th class="py-2 px-3 text-right">Valor</th>
-                <th class="py-2 px-3 text-center">Ação</th>
-              </tr>
-            </thead>
-            <tbody id="tabelaLancamentosConta" class="divide-y"></tbody>
-          </table>
-        </div>
-      </div>
+      <!-- CONTAINER DINÂMICO DE TABELAS INDIVIDUAIS POR CONTA -->
+      <div id="containerTabelasPorConta" class="space-y-6"></div>
     </section>
   </main>
 
@@ -306,11 +259,12 @@
     const fmtBRL = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     const mesesNomes = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
     const mesesCurtos = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+    const ordemContasPrioritaria = ['Itau', 'Bradesco', 'Magazini', 'Atacadão', 'Conta'];
 
     let chartMensal = null, chartDiario = null;
     let mediaRecorder = null, audioChunks = [], gravando = false;
     let categoriasCache = [];
-    let contasTipoMap = {};
+    let contasCadastradasCache = [];
 
     // Plugin para exibir os valores em R$ em todos os gráficos de barras
     const datalabelsBarPlugin = {
@@ -355,7 +309,6 @@
         if (el) el.textContent = textoBadge;
       });
 
-      // Destaca visualmente a opção correspondente ao mês real em todos os selects de mês
       ['filtroMes', 'filtroMesDiario', 'filtroMesCategoria', 'filtroMesLancamentos'].forEach(selectId => {
         const sel = document.getElementById(selectId);
         if (!sel) return;
@@ -438,12 +391,9 @@
       document.getElementById('fAno').value = anoAtual;
 
       const cfg = await (await fetch('/api/config')).json();
-      contasTipoMap = {};
-      cfg.contas.forEach(c => {
-        contasTipoMap[c.nome.toLowerCase()] = c.tipo;
-      });
-      document.getElementById('fConta').innerHTML = cfg.contas.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
-      document.getElementById('fCategoria').innerHTML = cfg.categorias.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
+      contasCadastradasCache = cfg.contas || [];
+      document.getElementById('fConta').innerHTML = contasCadastradasCache.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
+      document.getElementById('fCategoria').innerHTML = (cfg.categorias || []).map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
 
       await carregarDashboard();
     }
@@ -619,57 +569,87 @@
       }).join('');
     }
 
-    function renderLancamentosPorTipo(lancamentos, anoSel, mesSel) {
-      // Garante estritamente lançamentos cujo vencimento pertence ao mês/ano selecionado
+    function renderTabelasIndividuaisPorConta(lancamentos, anoSel, mesSel) {
+      // Exibe exclusivamente lançamentos cujo vencimento pertence ao mês/ano selecionado
       const vencimentosDoMes = (lancamentos || []).filter(l => {
         const anoVenc = Number(l.ano_vencimento ?? anoSel);
         const mesVenc = Number(l.mes_vencimento ?? mesSel);
         return anoVenc === Number(anoSel) && mesVenc === Number(mesSel);
       });
 
-      const cartoes = [];
-      const contas = [];
-
+      const nomesDistintos = new Map();
+      ordemContasPrioritaria.forEach(nome => nomesDistintos.set(nome.toLowerCase(), nome));
+      contasCadastradasCache.forEach(c => {
+        if (c.nome && !nomesDistintos.has(c.nome.toLowerCase())) {
+          nomesDistintos.set(c.nome.toLowerCase(), c.nome);
+        }
+      });
       vencimentosDoMes.forEach(l => {
-        const tipoConta = (l.tipo_conta || contasTipoMap[(l.conta || '').toLowerCase()] || '').toLowerCase();
-        if (tipoConta === 'conta_corrente' || (l.conta || '').toLowerCase() === 'conta') {
-          contas.push(l);
-        } else {
-          cartoes.push(l);
+        if (l.conta && !nomesDistintos.has(l.conta.toLowerCase())) {
+          nomesDistintos.set(l.conta.toLowerCase(), l.conta);
         }
       });
 
-      const montarLinhas = (lista) => lista.length
-        ? lista.map(l => {
-            const mVenc = Number(l.mes_vencimento ?? mesSel);
-            const aVenc = Number(l.ano_vencimento ?? anoSel);
-            const vencFmt = `${String(mVenc).padStart(2, '0')}/${aVenc}`;
-            return `
-              <tr>
-                <td class="py-2 px-3">${l.data_compra}</td>
-                <td class="py-2 px-3 font-medium text-slate-600">${vencFmt}</td>
-                <td class="py-2 px-3 font-medium">${l.conta}</td>
-                <td class="py-2 px-3">${l.categoria}</td>
-                <td class="py-2 px-3">${l.descricao}</td>
-                <td class="py-2 px-3 uppercase text-xs font-semibold">${l.fonte_efetiva}</td>
-                <td class="py-2 px-3 text-right font-semibold">${fmtBRL(l.valor)}</td>
-                <td class="py-2 px-3 text-center">
-                  <button type="button" onclick="excluirLancamento('${l.id}')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs px-2 py-1 rounded">
-                    Excluir
-                  </button>
-                </td>
-              </tr>
-            `;
-          }).join('')
-        : `<tr><td colspan="8" class="py-4 px-3 text-center text-slate-400">Nenhum vencimento neste grupo para o mês selecionado.</td></tr>`;
+      const contasOrdenadas = Array.from(nomesDistintos.values());
 
-      document.getElementById('tabelaLancamentosCartao').innerHTML = montarLinhas(cartoes);
-      document.getElementById('tabelaLancamentosConta').innerHTML = montarLinhas(contas);
+      const htmlContas = contasOrdenadas.map(nomeConta => {
+        const itens = vencimentosDoMes.filter(
+          l => (l.conta || '').toLowerCase() === nomeConta.toLowerCase()
+        );
+        const soma = itens.reduce((acc, item) => acc + Number(item.valor || 0), 0);
 
-      const somaCartoes = cartoes.reduce((acc, item) => acc + Number(item.valor || 0), 0);
-      const somaContas = contas.reduce((acc, item) => acc + Number(item.valor || 0), 0);
-      document.getElementById('totalCartoesMes').textContent = `Total: ${fmtBRL(somaCartoes)}`;
-      document.getElementById('totalContaMes').textContent = `Total: ${fmtBRL(somaContas)}`;
+        const linhasHtml = itens.length
+          ? itens.map(l => {
+              const mVenc = Number(l.mes_vencimento ?? mesSel);
+              const aVenc = Number(l.ano_vencimento ?? anoSel);
+              const vencFmt = `${String(mVenc).padStart(2, '0')}/${aVenc}`;
+              return `
+                <tr>
+                  <td class="py-2 px-3">${l.data_compra}</td>
+                  <td class="py-2 px-3 font-medium text-slate-600">${vencFmt}</td>
+                  <td class="py-2 px-3 font-medium">${l.conta}</td>
+                  <td class="py-2 px-3">${l.categoria}</td>
+                  <td class="py-2 px-3">${l.descricao}</td>
+                  <td class="py-2 px-3 uppercase text-xs font-semibold">${l.fonte_efetiva}</td>
+                  <td class="py-2 px-3 text-right font-semibold">${fmtBRL(l.valor)}</td>
+                  <td class="py-2 px-3 text-center">
+                    <button type="button" onclick="excluirLancamento('${l.id}')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs px-2 py-1 rounded">
+                      Excluir
+                    </button>
+                  </td>
+                </tr>
+              `;
+            }).join('')
+          : `<tr><td colspan="8" class="py-3 px-3 text-center text-slate-400">Nenhum vencimento em ${nomeConta} para ${mesesNomes[mesSel - 1]}/${anoSel}.</td></tr>`;
+
+        return `
+          <div class="space-y-2">
+            <div class="flex items-center justify-between bg-slate-50 px-3 py-2 rounded-t-lg border border-b-0 border-slate-200">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-800">Conta / Cartão: ${nomeConta}</h4>
+              <span class="text-xs font-bold text-blue-800">Subtotal: ${fmtBRL(soma)} (${itens.length})</span>
+            </div>
+            <div class="overflow-x-auto max-h-72 border border-slate-200 rounded-b-lg">
+              <table class="w-full text-sm text-left">
+                <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
+                  <tr>
+                    <th class="py-2 px-3">Data Compra</th>
+                    <th class="py-2 px-3">Vencimento</th>
+                    <th class="py-2 px-3">Conta</th>
+                    <th class="py-2 px-3">Categoria</th>
+                    <th class="py-2 px-3">Descrição</th>
+                    <th class="py-2 px-3">Fonte</th>
+                    <th class="py-2 px-3 text-right">Valor</th>
+                    <th class="py-2 px-3 text-center">Ação</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y">${linhasHtml}</tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('containerTabelasPorConta').innerHTML = htmlContas;
     }
 
     async function carregarDashboard() {
@@ -726,8 +706,8 @@
       }
       renderTabelaCategorias();
 
-      // Lançamentos por Tipo de Conta (Vencimentos do Mês)
-      renderLancamentosPorTipo(data.lancamentos, ano, mes);
+      // Tabelas Individuais por Conta (Vencimentos do Mês)
+      renderTabelasIndividuaisPorConta(data.lancamentos, ano, mes);
 
       // Gráficos em Barras com Valores Exibidos
       const valsMes = Array(12).fill(0);
