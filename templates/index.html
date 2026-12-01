@@ -16,13 +16,13 @@
       <p class="text-xs text-slate-400">Salário vs. Vale • Cartões & Despesas Diárias</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <select id="filtroMes" onchange="carregarDashboard()" class="bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm">
+      <select id="filtroMes" onchange="sincronizarFiltroGlobal()" class="bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm">
         <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
         <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
         <option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option>
-        <option value="10">Outubro</option><option value="11" selected>Novembro</option><option value="12">Dezembro</option>
+        <option value="10">Outubro</option><option value="11">Novembro</option><option value="12">Dezembro</option>
       </select>
-      <select id="filtroAno" onchange="carregarDashboard()" class="bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm">
+      <select id="filtroAno" onchange="sincronizarFiltroGlobal()" class="bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm">
         <option value="2025">2025</option>
         <option value="2026" selected>2026</option>
         <option value="2027">2027</option>
@@ -167,18 +167,53 @@
     <!-- 3. GRÁFICOS DE ACOMPANHAMENTO -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
-        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Evolução Mensal no Ano</h3>
-        <canvas id="chartMensal" height="140"></canvas>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Evolução Mensal no Ano</h3>
+          <span id="badgeMesAtualMensal" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200"></span>
+        </div>
+        <canvas id="chartMensal" height="160"></canvas>
       </div>
+
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
-        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Gastos Diários no Mês (Data da Compra)</h3>
-        <canvas id="chartDiario" height="140"></canvas>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Gastos Diários no Mês (Data da Compra)</h3>
+          <div class="flex items-center gap-2">
+            <span id="badgeMesAtualDiario" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200"></span>
+            <select id="filtroMesDiario" onchange="onFiltroDiarioChange()" class="border border-blue-400 bg-blue-50 text-blue-950 font-semibold rounded px-2.5 py-1 text-xs">
+              <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
+              <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
+              <option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option>
+              <option value="10">Outubro</option><option value="11">Novembro</option><option value="12">Dezembro</option>
+            </select>
+          </div>
+        </div>
+        <canvas id="chartDiario" height="160"></canvas>
       </div>
     </section>
 
     <!-- 4. RANKING DE CATEGORIAS VS. TETO ORÇAMENTÁRIO (MAIORES GASTOS) -->
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
-      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Maiores Gastos por Categoria & Controle de Teto</h3>
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Maiores Gastos por Categoria & Controle de Teto</h3>
+          <span id="badgeMesAtualCategoria" class="inline-block mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200"></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label for="filtroMesCategoria" class="text-xs font-semibold text-slate-600">Mês:</label>
+          <select id="filtroMesCategoria" onchange="onFiltroCategoriaChange()" class="border border-blue-400 bg-blue-50 text-blue-950 font-semibold rounded px-2.5 py-1 text-xs">
+            <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
+            <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
+            <option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option>
+            <option value="10">Outubro</option><option value="11">Novembro</option><option value="12">Dezembro</option>
+          </select>
+
+          <label for="filtroCategoriaSelect" class="text-xs font-semibold text-slate-600">Categoria:</label>
+          <select id="filtroCategoriaSelect" onchange="renderTabelaCategorias()" class="border border-slate-300 bg-white rounded px-2.5 py-1 text-xs font-medium">
+            <option value="TODAS">Todas as categorias</option>
+          </select>
+        </div>
+      </div>
+
       <div class="overflow-x-auto">
         <table class="w-full text-sm text-left">
           <thead class="bg-slate-50 text-slate-600 border-b">
@@ -196,32 +231,184 @@
       </div>
     </section>
 
-    <!-- 5. EXTRATO DETALHADO DO MÊS -->
-    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
-      <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-3">Lançamentos do Mês</h3>
-      <div class="overflow-x-auto max-h-96">
-        <table class="w-full text-sm text-left">
-          <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
-            <tr>
-              <th class="py-2 px-3">Data</th>
-              <th class="py-2 px-3">Conta</th>
-              <th class="py-2 px-3">Categoria</th>
-              <th class="py-2 px-3">Descrição</th>
-              <th class="py-2 px-3">Fonte</th>
-              <th class="py-2 px-3 text-right">Valor</th>
-              <th class="py-2 px-3 text-center">Ação</th>
-            </tr>
-          </thead>
-          <tbody id="tabelaLancamentos" class="divide-y"></tbody>
-        </table>
+    <!-- 5. LANÇAMENTOS DO MÊS (APENAS VENCIMENTOS DO MÊS, DIVIDIDOS POR TIPO DE CONTA) -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <div>
+          <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Lançamentos do Mês (Vencimentos do Mês)</h3>
+          <p class="text-xs text-slate-400">Exibe exclusivamente os vencimentos do mês selecionado, mesmo quando a data da compra ocorreu em outro mês</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="badgeMesAtualLancamentos" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200"></span>
+          <label for="filtroMesLancamentos" class="text-xs font-semibold text-slate-600">Mês de Vencimento:</label>
+          <select id="filtroMesLancamentos" onchange="onFiltroLancamentosChange()" class="border border-blue-400 bg-blue-50 text-blue-950 font-semibold rounded px-2.5 py-1 text-xs">
+            <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
+            <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
+            <option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option>
+            <option value="10">Outubro</option><option value="11">Novembro</option><option value="12">Dezembro</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- TABELA 1: CARTÕES DE CRÉDITO -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-blue-700">Cartões de Crédito (Vencimentos no Mês)</h4>
+          <span id="totalCartoesMes" class="text-xs font-bold text-slate-700">Total: R$ 0,00</span>
+        </div>
+        <div class="overflow-x-auto max-h-80 border border-slate-200 rounded-lg">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
+              <tr>
+                <th class="py-2 px-3">Data Compra</th>
+                <th class="py-2 px-3">Vencimento</th>
+                <th class="py-2 px-3">Cartão</th>
+                <th class="py-2 px-3">Categoria</th>
+                <th class="py-2 px-3">Descrição</th>
+                <th class="py-2 px-3">Fonte</th>
+                <th class="py-2 px-3 text-right">Valor</th>
+                <th class="py-2 px-3 text-center">Ação</th>
+              </tr>
+            </thead>
+            <tbody id="tabelaLancamentosCartao" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TABELA 2: CONTA / DÉBITO -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-700">Conta / Débito (Vencimentos no Mês)</h4>
+          <span id="totalContaMes" class="text-xs font-bold text-slate-700">Total: R$ 0,00</span>
+        </div>
+        <div class="overflow-x-auto max-h-80 border border-slate-200 rounded-lg">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
+              <tr>
+                <th class="py-2 px-3">Data Compra</th>
+                <th class="py-2 px-3">Vencimento</th>
+                <th class="py-2 px-3">Conta</th>
+                <th class="py-2 px-3">Categoria</th>
+                <th class="py-2 px-3">Descrição</th>
+                <th class="py-2 px-3">Fonte</th>
+                <th class="py-2 px-3 text-right">Valor</th>
+                <th class="py-2 px-3 text-center">Ação</th>
+              </tr>
+            </thead>
+            <tbody id="tabelaLancamentosConta" class="divide-y"></tbody>
+          </table>
+        </div>
       </div>
     </section>
   </main>
 
   <script>
     const fmtBRL = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const mesesNomes = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    const mesesCurtos = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+
     let chartMensal = null, chartDiario = null;
     let mediaRecorder = null, audioChunks = [], gravando = false;
+    let categoriasCache = [];
+    let contasTipoMap = {};
+
+    // Plugin para exibir os valores em R$ em todos os gráficos de barras
+    const datalabelsBarPlugin = {
+      id: 'datalabelsBarPlugin',
+      afterDatasetsDraw(chart) {
+        if (chart.config.type !== 'bar') return;
+        const { ctx } = chart;
+        ctx.save();
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillStyle = '#0f172a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+
+        chart.data.datasets.forEach((dataset, datasetIndex) => {
+          const meta = chart.getDatasetMeta(datasetIndex);
+          meta.data.forEach((bar, index) => {
+            const val = Number(dataset.data[index] || 0);
+            if (val > 0) {
+              ctx.fillText(fmtBRL(val), bar.x, bar.y - 4);
+            }
+          });
+        });
+        ctx.restore();
+      }
+    };
+
+    function atualizarDestaquesMesAtual() {
+      const agora = new Date();
+      const mesReal = agora.getMonth() + 1;
+      const anoReal = agora.getFullYear();
+      const mesSel = Number(document.getElementById('filtroMes').value);
+      const anoSel = Number(document.getElementById('filtroAno').value);
+
+      const rotuloReal = `Mês Atual: ${mesesNomes[mesReal - 1]}/${anoReal}`;
+      const rotuloSel = `Exibindo: ${mesesNomes[mesSel - 1]}/${anoSel}`;
+      const textoBadge = (mesSel === mesReal && anoSel === anoReal)
+        ? `★ ${rotuloReal} (Em Destaque)`
+        : `${rotuloReal} • ${rotuloSel}`;
+
+      ['badgeMesAtualMensal', 'badgeMesAtualDiario', 'badgeMesAtualCategoria', 'badgeMesAtualLancamentos'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = textoBadge;
+      });
+
+      // Destaca visualmente a opção correspondente ao mês real em todos os selects de mês
+      ['filtroMes', 'filtroMesDiario', 'filtroMesCategoria', 'filtroMesLancamentos'].forEach(selectId => {
+        const sel = document.getElementById(selectId);
+        if (!sel) return;
+        Array.from(sel.options).forEach(opt => {
+          const num = Number(opt.value);
+          opt.textContent = (num === mesReal)
+            ? `★ ${mesesNomes[num - 1]} (Atual)`
+            : mesesNomes[num - 1];
+        });
+      });
+    }
+
+    function sincronizarMesesLocais(mesValor) {
+      document.getElementById('filtroMesDiario').value = mesValor;
+      document.getElementById('filtroMesCategoria').value = mesValor;
+      document.getElementById('filtroMesLancamentos').value = mesValor;
+    }
+
+    async function sincronizarFiltroGlobal() {
+      const mes = document.getElementById('filtroMes').value;
+      document.getElementById('fMes').value = mes;
+      document.getElementById('fAno').value = document.getElementById('filtroAno').value;
+      sincronizarMesesLocais(mes);
+      atualizarDestaquesMesAtual();
+      await carregarDashboard();
+    }
+
+    async function onFiltroDiarioChange() {
+      const mes = document.getElementById('filtroMesDiario').value;
+      document.getElementById('filtroMes').value = mes;
+      document.getElementById('fMes').value = mes;
+      sincronizarMesesLocais(mes);
+      atualizarDestaquesMesAtual();
+      await carregarDashboard();
+    }
+
+    async function onFiltroCategoriaChange() {
+      const mes = document.getElementById('filtroMesCategoria').value;
+      document.getElementById('filtroMes').value = mes;
+      document.getElementById('fMes').value = mes;
+      sincronizarMesesLocais(mes);
+      atualizarDestaquesMesAtual();
+      await carregarDashboard();
+    }
+
+    async function onFiltroLancamentosChange() {
+      const mes = document.getElementById('filtroMesLancamentos').value;
+      document.getElementById('filtroMes').value = mes;
+      document.getElementById('fMes').value = mes;
+      sincronizarMesesLocais(mes);
+      atualizarDestaquesMesAtual();
+      await carregarDashboard();
+    }
 
     function mostrarStatus(msg, tipo = 'info') {
       const el = document.getElementById('statusBanner');
@@ -242,6 +429,8 @@
       const anoAtual = String(agora.getFullYear());
       document.getElementById('filtroMes').value = mesAtual;
       document.getElementById('filtroAno').value = anoAtual;
+      sincronizarMesesLocais(mesAtual);
+      atualizarDestaquesMesAtual();
 
       const hoje = agora.toISOString().split('T')[0];
       document.getElementById('fData').value = hoje;
@@ -249,6 +438,10 @@
       document.getElementById('fAno').value = anoAtual;
 
       const cfg = await (await fetch('/api/config')).json();
+      contasTipoMap = {};
+      cfg.contas.forEach(c => {
+        contasTipoMap[c.nome.toLowerCase()] = c.tipo;
+      });
       document.getElementById('fConta').innerHTML = cfg.contas.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
       document.getElementById('fCategoria').innerHTML = cfg.categorias.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
 
@@ -401,9 +594,88 @@
       await carregarDashboard();
     }
 
+    function renderTabelaCategorias() {
+      const filtroCat = document.getElementById('filtroCategoriaSelect').value;
+      const lista = (filtroCat === 'TODAS')
+        ? categoriasCache
+        : categoriasCache.filter(c => c.categoria === filtroCat);
+
+      document.getElementById('tabelaCategorias').innerHTML = lista.map(cat => {
+        const estourou = cat.teto_mensal > 0 && cat.total > cat.teto_mensal;
+        return `
+          <tr>
+            <td class="py-2 px-3 font-semibold">${cat.categoria}</td>
+            <td class="py-2 px-3 text-slate-500">${cat.grupo}</td>
+            <td class="py-2 px-3 text-center">${cat.qtd_lancamentos}</td>
+            <td class="py-2 px-3 text-right font-bold">${fmtBRL(cat.total)}</td>
+            <td class="py-2 px-3 text-right text-slate-500">${fmtBRL(cat.teto_mensal)}</td>
+            <td class="py-2 px-3">
+              <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${estourou ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
+                ${estourou ? 'Acima do Teto' : 'Dentro da Meta'}
+              </span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderLancamentosPorTipo(lancamentos, anoSel, mesSel) {
+      // Garante estritamente lançamentos cujo vencimento pertence ao mês/ano selecionado
+      const vencimentosDoMes = (lancamentos || []).filter(l => {
+        const anoVenc = Number(l.ano_vencimento ?? anoSel);
+        const mesVenc = Number(l.mes_vencimento ?? mesSel);
+        return anoVenc === Number(anoSel) && mesVenc === Number(mesSel);
+      });
+
+      const cartoes = [];
+      const contas = [];
+
+      vencimentosDoMes.forEach(l => {
+        const tipoConta = (l.tipo_conta || contasTipoMap[(l.conta || '').toLowerCase()] || '').toLowerCase();
+        if (tipoConta === 'conta_corrente' || (l.conta || '').toLowerCase() === 'conta') {
+          contas.push(l);
+        } else {
+          cartoes.push(l);
+        }
+      });
+
+      const montarLinhas = (lista) => lista.length
+        ? lista.map(l => {
+            const mVenc = Number(l.mes_vencimento ?? mesSel);
+            const aVenc = Number(l.ano_vencimento ?? anoSel);
+            const vencFmt = `${String(mVenc).padStart(2, '0')}/${aVenc}`;
+            return `
+              <tr>
+                <td class="py-2 px-3">${l.data_compra}</td>
+                <td class="py-2 px-3 font-medium text-slate-600">${vencFmt}</td>
+                <td class="py-2 px-3 font-medium">${l.conta}</td>
+                <td class="py-2 px-3">${l.categoria}</td>
+                <td class="py-2 px-3">${l.descricao}</td>
+                <td class="py-2 px-3 uppercase text-xs font-semibold">${l.fonte_efetiva}</td>
+                <td class="py-2 px-3 text-right font-semibold">${fmtBRL(l.valor)}</td>
+                <td class="py-2 px-3 text-center">
+                  <button type="button" onclick="excluirLancamento('${l.id}')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs px-2 py-1 rounded">
+                    Excluir
+                  </button>
+                </td>
+              </tr>
+            `;
+          }).join('')
+        : `<tr><td colspan="8" class="py-4 px-3 text-center text-slate-400">Nenhum vencimento neste grupo para o mês selecionado.</td></tr>`;
+
+      document.getElementById('tabelaLancamentosCartao').innerHTML = montarLinhas(cartoes);
+      document.getElementById('tabelaLancamentosConta').innerHTML = montarLinhas(contas);
+
+      const somaCartoes = cartoes.reduce((acc, item) => acc + Number(item.valor || 0), 0);
+      const somaContas = contas.reduce((acc, item) => acc + Number(item.valor || 0), 0);
+      document.getElementById('totalCartoesMes').textContent = `Total: ${fmtBRL(somaCartoes)}`;
+      document.getElementById('totalContaMes').textContent = `Total: ${fmtBRL(somaContas)}`;
+    }
+
     async function carregarDashboard() {
-      const ano = document.getElementById('filtroAno').value;
-      const mes = document.getElementById('filtroMes').value;
+      atualizarDestaquesMesAtual();
+      const ano = Number(document.getElementById('filtroAno').value);
+      const mes = Number(document.getElementById('filtroMes').value);
       const resp = await fetch(`/api/dashboard?ano=${ano}&mes=${mes}`);
       const data = await resp.json();
       if (!resp.ok) {
@@ -443,60 +715,64 @@
         </tr>
       `).join('');
 
-      // Tabela Categorias
-      document.getElementById('tabelaCategorias').innerHTML = data.por_categoria.map(cat => {
-        const estourou = cat.teto_mensal > 0 && cat.total > cat.teto_mensal;
-        return `
-          <tr>
-            <td class="py-2 px-3 font-semibold">${cat.categoria}</td>
-            <td class="py-2 px-3 text-slate-500">${cat.grupo}</td>
-            <td class="py-2 px-3 text-center">${cat.qtd_lancamentos}</td>
-            <td class="py-2 px-3 text-right font-bold">${fmtBRL(cat.total)}</td>
-            <td class="py-2 px-3 text-right text-slate-500">${fmtBRL(cat.teto_mensal)}</td>
-            <td class="py-2 px-3">
-              <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${estourou ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
-                ${estourou ? 'Acima do Teto' : 'Dentro da Meta'}
-              </span>
-            </td>
-          </tr>
-        `;
-      }).join('');
+      // Categorias + Filtro por Categoria
+      categoriasCache = data.por_categoria || [];
+      const selectCat = document.getElementById('filtroCategoriaSelect');
+      const catAnterior = selectCat.value || 'TODAS';
+      selectCat.innerHTML = `<option value="TODAS">Todas as categorias</option>` +
+        categoriasCache.map(cat => `<option value="${cat.categoria}">${cat.categoria}</option>`).join('');
+      if (Array.from(selectCat.options).some(o => o.value === catAnterior)) {
+        selectCat.value = catAnterior;
+      }
+      renderTabelaCategorias();
 
-      // Tabela Lançamentos
-      document.getElementById('tabelaLancamentos').innerHTML = data.lancamentos.map(l => `
-        <tr>
-          <td class="py-2 px-3">${l.data_compra}</td>
-          <td class="py-2 px-3 font-medium">${l.conta}</td>
-          <td class="py-2 px-3">${l.categoria}</td>
-          <td class="py-2 px-3">${l.descricao}</td>
-          <td class="py-2 px-3 uppercase text-xs font-semibold">${l.fonte_efetiva}</td>
-          <td class="py-2 px-3 text-right font-semibold">${fmtBRL(l.valor)}</td>
-          <td class="py-2 px-3 text-center">
-            <button type="button" onclick="excluirLancamento('${l.id}')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs px-2 py-1 rounded">
-              Excluir
-            </button>
-          </td>
-        </tr>
-      `).join('');
+      // Lançamentos por Tipo de Conta (Vencimentos do Mês)
+      renderLancamentosPorTipo(data.lancamentos, ano, mes);
 
-      // Gráficos
-      const mesesNomes = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+      // Gráficos em Barras com Valores Exibidos
       const valsMes = Array(12).fill(0);
-      data.por_mes.forEach(m => valsMes[m.mes - 1] = Number(m.total));
+      data.por_mes.forEach(m => { valsMes[m.mes - 1] = Number(m.total); });
+      const coresMes = mesesCurtos.map((_, idx) => (idx + 1) === mes ? '#059669' : '#2563EB');
 
       if (chartMensal) chartMensal.destroy();
       chartMensal = new Chart(document.getElementById('chartMensal'), {
         type: 'bar',
-        data: { labels: mesesNomes, datasets: [{ label: 'Total Gasto (R$)', data: valsMes, backgroundColor: '#2563EB' }] }
+        data: {
+          labels: mesesCurtos,
+          datasets: [{
+            label: 'Total Gasto (R$)',
+            data: valsMes,
+            backgroundColor: coresMes,
+            borderRadius: 4
+          }]
+        },
+        options: {
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true } }
+        },
+        plugins: [datalabelsBarPlugin]
       });
+
+      const diasLabels = data.por_dia.map(d => d.dia.slice(5));
+      const diasValores = data.por_dia.map(d => Number(d.total));
 
       if (chartDiario) chartDiario.destroy();
       chartDiario = new Chart(document.getElementById('chartDiario'), {
-        type: 'line',
+        type: 'bar',
         data: {
-          labels: data.por_dia.map(d => d.dia.slice(5)),
-          datasets: [{ label: 'Gasto no Dia (R$)', data: data.por_dia.map(d => Number(d.total)), borderColor: '#059669', tension: 0.25 }]
-        }
+          labels: diasLabels,
+          datasets: [{
+            label: 'Gasto no Dia (R$)',
+            data: diasValores,
+            backgroundColor: '#059669',
+            borderRadius: 4
+          }]
+        },
+        options: {
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true } }
+        },
+        plugins: [datalabelsBarPlugin]
       });
     }
 
