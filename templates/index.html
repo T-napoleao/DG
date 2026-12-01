@@ -167,8 +167,8 @@
         </div>
       </div>
 
-      <!-- Direcionamento das Faturas (Cartão X -> Pagamento ou Vale) -->
-      <div class="lg:col-span-2 bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
+      <!-- Direcionamento das Faturas (Cartão X -> Pagamento ou Vale) + Resumo das Despesas -->
+      <div class="lg:col-span-2 bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
         <div class="flex flex-wrap justify-between items-center gap-2">
           <div>
             <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Conciliação por Cartão / Conta</h3>
@@ -189,6 +189,30 @@
             <span class="text-xs text-slate-400">Defina qual receita cobre cada fatura</span>
           </div>
         </div>
+
+        <!-- RESUMO DAS DESPESAS -->
+        <div class="bg-slate-50 border border-slate-200 rounded-lg p-3">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Resumo das Despesas do Mês</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div class="bg-white border border-slate-200 rounded p-2.5">
+              <div class="text-slate-500 font-medium">Total Despesas</div>
+              <div id="resumoTotalDespesas" class="text-sm font-extrabold text-slate-900 mt-0.5">R$ 0,00</div>
+            </div>
+            <div class="bg-white border border-blue-200 rounded p-2.5">
+              <div class="text-blue-700 font-medium">Coberto por Pagamento</div>
+              <div id="resumoGastoPagamento" class="text-sm font-extrabold text-blue-900 mt-0.5">R$ 0,00</div>
+            </div>
+            <div class="bg-white border border-amber-200 rounded p-2.5">
+              <div class="text-amber-700 font-medium">Coberto por Vale</div>
+              <div id="resumoGastoVale" class="text-sm font-extrabold text-amber-900 mt-0.5">R$ 0,00</div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded p-2.5">
+              <div class="text-slate-500 font-medium">Contas Ativas c/ Gasto</div>
+              <div id="resumoQtdContas" class="text-sm font-extrabold text-slate-900 mt-0.5">0</div>
+            </div>
+          </div>
+        </div>
+
         <div class="overflow-x-auto">
           <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 text-slate-600 border-b">
@@ -341,7 +365,6 @@
     let categoriasCache = [];
     let contasCadastradasCache = [];
 
-    // Plugin para alinhar os valores (positivos ou negativos) dentro da barra, escritos de baixo para cima (-90°)
     const datalabelsBarVerticalPlugin = {
       id: 'datalabelsBarVerticalPlugin',
       afterDatasetsDraw(chart) {
@@ -742,12 +765,18 @@
         return;
       }
 
-      // Conciliação
+      // Conciliação + Resumo das Despesas
       const c = data.conciliacao;
       document.getElementById('inPagamento').value = c.salario_pagamento;
       document.getElementById('inVale').value = c.salario_vale;
       document.getElementById('inAdicional').value = c.receita_adicional ?? 0;
       document.getElementById('kpiReceitaAdicional').innerText = fmtBRL(c.receita_adicional ?? 0);
+
+      document.getElementById('resumoTotalDespesas').innerText = fmtBRL(c.gasto_total ?? 0);
+      document.getElementById('resumoGastoPagamento').innerText = fmtBRL(c.gasto_pagamento ?? 0);
+      document.getElementById('resumoGastoVale').innerText = fmtBRL(c.gasto_vale ?? 0);
+      const qtdContasComGasto = (data.por_conta || []).filter(r => Number(r.total || 0) > 0).length;
+      document.getElementById('resumoQtdContas').innerText = String(qtdContasComGasto);
 
       const setKPI = (id, val) => {
         const el = document.getElementById(id);
