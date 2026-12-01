@@ -219,7 +219,7 @@
             </select>
           </div>
         </div>
-        <canvas id="chartMensal" height="160"></canvas>
+        <canvas id="chartMensal" height="190"></canvas>
       </div>
 
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
@@ -227,12 +227,6 @@
           <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500">Evolução de Receitas Mensal no Ano</h3>
           <div class="flex flex-wrap items-center gap-2">
             <span id="badgeMesAtualReceitasGrafico" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200"></span>
-            <select id="filtroMesDiario" onchange="sincronizarFiltroGlobal('mes', this.value)" class="border border-blue-400 bg-blue-50 text-blue-950 font-semibold rounded px-2.5 py-1 text-xs">
-              <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
-              <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
-              <option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option>
-              <option value="10">Outubro</option><option value="11">Novembro</option><option value="12">Dezembro</option>
-            </select>
             <select id="filtroAnoDiario" onchange="sincronizarFiltroGlobal('ano', this.value)" class="border border-blue-400 bg-blue-50 text-blue-950 font-semibold rounded px-2.5 py-1 text-xs">
               <option value="2025">2025</option>
               <option value="2026" selected>2026</option>
@@ -240,7 +234,7 @@
             </select>
           </div>
         </div>
-        <canvas id="chartReceitasMensal" height="160"></canvas>
+        <canvas id="chartReceitasMensal" height="190"></canvas>
       </div>
     </section>
 
@@ -328,7 +322,6 @@
       'filtroMes',
       'filtroMesReceitas',
       'filtroMesConciliacao',
-      'filtroMesDiario',
       'filtroMesCategoria',
       'filtroMesLancamentos'
     ];
@@ -348,28 +341,41 @@
     let categoriasCache = [];
     let contasCadastradasCache = [];
 
-    // Plugin para exibir os valores em R$ em todos os gráficos de barras
-    const datalabelsBarPlugin = {
-      id: 'datalabelsBarPlugin',
+    // Plugin para alinhar os valores (positivos ou negativos) dentro da barra, escritos de baixo para cima (-90°)
+    const datalabelsBarVerticalPlugin = {
+      id: 'datalabelsBarVerticalPlugin',
       afterDatasetsDraw(chart) {
         if (chart.config.type !== 'bar') return;
         const { ctx } = chart;
-        ctx.save();
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillStyle = '#0f172a';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
 
         chart.data.datasets.forEach((dataset, datasetIndex) => {
           const meta = chart.getDatasetMeta(datasetIndex);
           meta.data.forEach((bar, index) => {
             const val = Number(dataset.data[index] || 0);
-            if (val > 0) {
-              ctx.fillText(fmtBRL(val), bar.x, bar.y - 4);
-            }
+            if (val === 0) return;
+
+            const texto = fmtBRL(val);
+            const topY = Math.min(bar.y, bar.base);
+            const bottomY = Math.max(bar.y, bar.base);
+            const barHeight = Math.abs(bar.base - bar.y);
+
+            ctx.save();
+            ctx.font = 'bold 10px sans-serif';
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            const centerX = bar.x;
+            const centerY = barHeight >= 28
+              ? (topY + bottomY) / 2
+              : (val < 0 ? bottomY - 12 : topY + 12);
+
+            ctx.translate(centerX, centerY);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(texto, 0, 0);
+            ctx.restore();
           });
         });
-        ctx.restore();
       }
     };
 
@@ -787,7 +793,11 @@
       // Gráfico 1: Evolução de Despesas Mensal no Ano
       const valsMes = Array(12).fill(0);
       data.por_mes.forEach(m => { valsMes[m.mes - 1] = Number(m.total); });
-      const coresDespesas = mesesCurtos.map((_, idx) => (idx + 1) === mes ? '#1d4ed8' : '#2563EB');
+      const coresDespesas = valsMes.map((val, idx) => {
+        if (val < 0) return '#e11d48';
+        return (idx + 1) === mes ? '#1d4ed8' : '#2563EB';
+      });
+      const temNegativoDespesas = valsMes.some(v => v < 0);
 
       if (chartMensal) chartMensal.destroy();
       chartMensal = new Chart(document.getElementById('chartMensal'), {
@@ -803,9 +813,9 @@
         },
         options: {
           plugins: { legend: { display: false } },
-          scales: { y: { beginAtZero: true } }
+          scales: { y: { beginAtZero: !temNegativoDespesas } }
         },
-        plugins: [datalabelsBarPlugin]
+        plugins: [datalabelsBarVerticalPlugin]
       });
 
       // Gráfico 2: Evolução de Receitas Mensal no Ano
@@ -814,7 +824,11 @@
         const idx = Number(r.mes) - 1;
         if (idx >= 0 && idx < 12) valsReceitasMes[idx] = Number(r.total);
       });
-      const coresReceitas = mesesCurtos.map((_, idx) => (idx + 1) === mes ? '#047857' : '#059669');
+      const coresReceitas = valsReceitasMes.map((val, idx) => {
+        if (val < 0) return '#e11d48';
+        return (idx + 1) === mes ? '#047857' : '#059669';
+      });
+      const temNegativoReceitas = valsReceitasMes.some(v => v < 0);
 
       if (chartReceitasMensal) chartReceitasMensal.destroy();
       chartReceitasMensal = new Chart(document.getElementById('chartReceitasMensal'), {
@@ -830,9 +844,9 @@
         },
         options: {
           plugins: { legend: { display: false } },
-          scales: { y: { beginAtZero: true } }
+          scales: { y: { beginAtZero: !temNegativoReceitas } }
         },
-        plugins: [datalabelsBarPlugin]
+        plugins: [datalabelsBarVerticalPlugin]
       });
     }
 
