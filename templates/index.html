@@ -129,18 +129,22 @@
         </div>
         <span id="badgeMesAtualReceitas" class="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200"></span>
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Pagamento (R$)</label>
-            <input id="inPagamento" type="number" step="0.01" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
+            <input id="inPagamento" type="number" step="0.01" oninput="recalcularSaldosNaTela()" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Vale (R$)</label>
-            <input id="inVale" type="number" step="0.01" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
+            <input id="inVale" type="number" step="0.01" oninput="recalcularSaldosNaTela()" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Receita Adicional (R$)</label>
-            <input id="inAdicional" type="number" step="0.01" placeholder="0,00" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Saldo/Vale(R$)</label>
+            <input id="inSaldoVale" type="number" step="0.01" placeholder="0,00" oninput="recalcularSaldosNaTela()" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Saldo/Pagamento(R$)</label>
+            <input id="inSaldoPagamento" type="number" step="0.01" placeholder="0,00" oninput="recalcularSaldosNaTela()" class="w-full border rounded px-3 py-2 text-sm font-semibold" />
           </div>
         </div>
         <button type="button" onclick="salvarReceitas()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-semibold">
@@ -149,15 +153,19 @@
 
         <div class="border-t pt-3 space-y-2 text-sm">
           <div class="flex justify-between">
-            <span class="text-slate-600">Receita Adicional no Mês:</span>
-            <span id="kpiReceitaAdicional" class="font-bold text-blue-700">R$ 0,00</span>
+            <span class="text-slate-600">Total Vale Disponível (Vale + Saldo/Vale):</span>
+            <span id="kpiTotalValeDisp" class="font-bold text-amber-700">R$ 0,00</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-slate-600">Saldo Pagamento (Salário - Faturas/Conta):</span>
+            <span class="text-slate-600">Total Pagamento Disponível (Pag. + Saldo/Pag.):</span>
+            <span id="kpiTotalPagDisp" class="font-bold text-blue-700">R$ 0,00</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-600">Diferença Pagamento (Disponível - Gastos):</span>
             <span id="kpiSaldoPag" class="font-bold">R$ 0,00</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-slate-600">Saldo Vale (Vale - Cartões no Vale):</span>
+            <span class="text-slate-600">Diferença Vale (Disponível - Gastos):</span>
             <span id="kpiSaldoVale" class="font-bold">R$ 0,00</span>
           </div>
           <div class="flex justify-between text-base border-t pt-2">
@@ -193,7 +201,7 @@
         <!-- RESUMO DAS DESPESAS -->
         <div class="bg-slate-50 border border-slate-200 rounded-lg p-3">
           <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Resumo das Despesas do Mês</div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
             <div class="bg-white border border-slate-200 rounded p-2.5">
               <div class="text-slate-500 font-medium">Total Despesas</div>
               <div id="resumoTotalDespesas" class="text-sm font-extrabold text-slate-900 mt-0.5">R$ 0,00</div>
@@ -206,9 +214,13 @@
               <div class="text-amber-700 font-medium">Coberto por Vale</div>
               <div id="resumoGastoVale" class="text-sm font-extrabold text-amber-900 mt-0.5">R$ 0,00</div>
             </div>
-            <div class="bg-white border border-slate-200 rounded p-2.5">
-              <div class="text-slate-500 font-medium">Contas Ativas c/ Gasto</div>
-              <div id="resumoQtdContas" class="text-sm font-extrabold text-slate-900 mt-0.5">0</div>
+            <div class="bg-white border border-emerald-200 rounded p-2.5">
+              <div class="text-emerald-700 font-medium">Saldo/Vale</div>
+              <div id="resumoSaldoVale" class="text-sm font-extrabold mt-0.5">R$ 0,00</div>
+            </div>
+            <div class="bg-white border border-indigo-200 rounded p-2.5">
+              <div class="text-indigo-700 font-medium">Saldo/Pagamento</div>
+              <div id="resumoSaldoPagamento" class="text-sm font-extrabold mt-0.5">R$ 0,00</div>
             </div>
           </div>
         </div>
@@ -364,6 +376,12 @@
     let mediaRecorder = null, audioChunks = [], gravando = false;
     let categoriasCache = [];
     let contasCadastradasCache = [];
+    let gastoPagamentoAtual = 0;
+    let gastoValeAtual = 0;
+
+    function chaveSaldoPagLocal(ano, mes) {
+      return `saldo_pagamento_${ano}_${mes}`;
+    }
 
     const datalabelsBarVerticalPlugin = {
       id: 'datalabelsBarVerticalPlugin',
@@ -467,6 +485,43 @@
       aplicarValoresNosFiltros(mesAtual, anoAtual);
       atualizarDestaquesMesAtual();
       await carregarDashboard();
+    }
+
+    function recalcularSaldosNaTela() {
+      const pag = Number(document.getElementById('inPagamento').value || 0);
+      const vale = Number(document.getElementById('inVale').value || 0);
+      const saldoValeIn = Number(document.getElementById('inSaldoVale').value || 0);
+      const saldoPagIn = Number(document.getElementById('inSaldoPagamento').value || 0);
+
+      const totalValeDisponivel = vale + saldoValeIn;
+      const totalPagDisponivel = pag + saldoPagIn;
+
+      const diferencaVale = totalValeDisponivel - gastoValeAtual;
+      const diferencaPag = totalPagDisponivel - gastoPagamentoAtual;
+      const resultadoLiquido = diferencaVale + diferencaPag;
+
+      document.getElementById('kpiTotalValeDisp').innerText = fmtBRL(totalValeDisponivel);
+      document.getElementById('kpiTotalPagDisp').innerText = fmtBRL(totalPagDisponivel);
+
+      const setKPI = (id, val) => {
+        const el = document.getElementById(id);
+        el.innerText = fmtBRL(val);
+        el.className = `font-bold ${val >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+      };
+      setKPI('kpiSaldoPag', diferencaPag);
+      setKPI('kpiSaldoVale', diferencaVale);
+
+      const elGeral = document.getElementById('kpiSaldoGeral');
+      elGeral.innerText = fmtBRL(resultadoLiquido);
+      elGeral.className = `font-extrabold ${resultadoLiquido >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+
+      const elResumoVale = document.getElementById('resumoSaldoVale');
+      elResumoVale.innerText = fmtBRL(diferencaVale);
+      elResumoVale.className = `text-sm font-extrabold mt-0.5 ${diferencaVale >= 0 ? 'text-emerald-700' : 'text-rose-700'}`;
+
+      const elResumoPag = document.getElementById('resumoSaldoPagamento');
+      elResumoPag.innerText = fmtBRL(diferencaPag);
+      elResumoPag.className = `text-sm font-extrabold mt-0.5 ${diferencaPag >= 0 ? 'text-emerald-700' : 'text-rose-700'}`;
     }
 
     function mostrarStatus(msg, tipo = 'info') {
@@ -621,15 +676,22 @@
     }
 
     async function salvarReceitas() {
+      const ano = Number(document.getElementById('filtroAnoReceitas').value);
+      const mes = Number(document.getElementById('filtroMesReceitas').value);
+      const saldoValeVal = Number(document.getElementById('inSaldoVale').value || 0);
+      const saldoPagVal = Number(document.getElementById('inSaldoPagamento').value || 0);
+
+      localStorage.setItem(chaveSaldoPagLocal(ano, mes), String(saldoPagVal));
+
       const resp = await fetch('/api/receitas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ano: Number(document.getElementById('filtroAnoReceitas').value),
-          mes: Number(document.getElementById('filtroMesReceitas').value),
+          ano: ano,
+          mes: mes,
           valor_pagamento: Number(document.getElementById('inPagamento').value || 0),
           valor_vale: Number(document.getElementById('inVale').value || 0),
-          valor_adicional: Number(document.getElementById('inAdicional').value || 0)
+          valor_adicional: saldoValeVal
         })
       });
       if (resp.ok) {
@@ -767,25 +829,21 @@
 
       // Conciliação + Resumo das Despesas
       const c = data.conciliacao;
-      document.getElementById('inPagamento').value = c.salario_pagamento;
-      document.getElementById('inVale').value = c.salario_vale;
-      document.getElementById('inAdicional').value = c.receita_adicional ?? 0;
-      document.getElementById('kpiReceitaAdicional').innerText = fmtBRL(c.receita_adicional ?? 0);
+      gastoPagamentoAtual = Number(c.gasto_pagamento ?? 0);
+      gastoValeAtual = Number(c.gasto_vale ?? 0);
+
+      document.getElementById('inPagamento').value = Number(c.salario_pagamento ?? 0);
+      document.getElementById('inVale').value = Number(c.salario_vale ?? 0);
+      document.getElementById('inSaldoVale').value = Number(c.receita_adicional ?? 0);
+
+      const saldoPagSalvo = c.valor_saldo_pagamento ?? localStorage.getItem(chaveSaldoPagLocal(ano, mes)) ?? 0;
+      document.getElementById('inSaldoPagamento').value = Number(saldoPagSalvo || 0);
 
       document.getElementById('resumoTotalDespesas').innerText = fmtBRL(c.gasto_total ?? 0);
-      document.getElementById('resumoGastoPagamento').innerText = fmtBRL(c.gasto_pagamento ?? 0);
-      document.getElementById('resumoGastoVale').innerText = fmtBRL(c.gasto_vale ?? 0);
-      const qtdContasComGasto = (data.por_conta || []).filter(r => Number(r.total || 0) > 0).length;
-      document.getElementById('resumoQtdContas').innerText = String(qtdContasComGasto);
+      document.getElementById('resumoGastoPagamento').innerText = fmtBRL(gastoPagamentoAtual);
+      document.getElementById('resumoGastoVale').innerText = fmtBRL(gastoValeAtual);
 
-      const setKPI = (id, val) => {
-        const el = document.getElementById(id);
-        el.innerText = fmtBRL(val);
-        el.className = `font-bold ${val >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
-      };
-      setKPI('kpiSaldoPag', c.saldo_pagamento);
-      setKPI('kpiSaldoVale', c.saldo_vale);
-      setKPI('kpiSaldoGeral', c.saldo_geral);
+      recalcularSaldosNaTela();
 
       // Tabela Contas/Cartões
       document.getElementById('tabelaContas').innerHTML = data.por_conta.map(r => `
